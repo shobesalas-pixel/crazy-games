@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="gold">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#f59e0b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Crazy Games — Local Multiplayer</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="brand" id="brandHome" role="button" tabindex="0" title="Back to Crazy Games Hub">
+        <span class="brand-icon">👑</span>
+        <div>
+          <div class="brand-title">Crazy Games</div>
+          <div class="brand-sub">Offline / Local Multiplayer</div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="theme-picker" role="group" aria-label="Accent color theme">
+          <button type="button" class="theme-swatch" data-theme-pick="gold" title="Gold Theme" aria-label="Gold"></button>
+          <button type="button" class="theme-swatch" data-theme-pick="emerald" title="Emerald Theme" aria-label="Emerald"></button>
+          <button type="button" class="theme-swatch" data-theme-pick="cyber" title="Cyber Theme" aria-label="Cyber"></button>
+          <button type="button" class="theme-swatch" data-theme-pick="crimson" title="Crimson Theme" aria-label="Crimson"></button>
+        </div>
+        <span id="connBadge" class="badge badge-muted">Idle</span>
+      </div>
+    </header>
+
+    <div class="dev-bar">
+      <div class="dev-credit" id="devCredit">Developer: R.D.L 👑</div>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <main id="mainView" class="main-view"></main>
+
+    <footer class="footer">
+      <span>Crazy Games · Android · iOS · Web</span>
+      <span class="dot">•</span>
+      <span class="footer-dev">Developer: R.D.L 👑</span>
+    </footer>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

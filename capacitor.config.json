@@ -1,0 +1,16 @@
+{
+  "appId": "com.rdl.crazygames",
+  "appName": "Crazy Games",
+  "webDir": "public",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "plugins": {
+    "LocalTransport": {
+      "serviceType": "_crazygames._tcp.",
+      "nearbyServiceId": "com.rdl.crazygames",
+      "bluetoothServiceUuid": "8d6b4f20-4f7e-4b3a-9c52-1a2b3c4d5e6f"
+    }
+  }
+}

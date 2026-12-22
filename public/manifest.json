@@ -1,0 +1,10 @@
+{
+  "name": "crazy-games",
+  "short_name": "CrazyGames",
+  "description": "Crazy Games — All-in-one offline & local multiplayer board/card games by R.D.L.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b1220",
+  "theme_color": "#f59e0b"
+}

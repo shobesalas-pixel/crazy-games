@@ -1,0 +1,19 @@
+{
+  "name": "crazy-games",
+  "version": "0.2.0",
+  "description": "Crazy Games — All-in-one offline/local multiplayer board & card games (Developer: R.D.L) for Android, iOS & Web.",
+  "type": "module",
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node --test tests/games.test.js tests/multiplayer.test.js",
+    "cap:sync": "npx cap sync android"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/cli": "^6.2.0",
+    "@capacitor/core": "^6.2.0"
+  }
+}
