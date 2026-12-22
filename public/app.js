@@ -333,7 +333,12 @@ function createTransport(modeId) {
 }
 
 async function ensureTransport(modeId, options = {}) {
-  if (state.transport && state.transport.modeId === modeId && state.transport.connected) {
+  if (
+    state.transport &&
+    state.transport.modeId === modeId &&
+    state.transport.connected &&
+    (modeId !== 'wifi_lan' || !options.role || state.transport.mode !== 'native_host' || options.role === 'host')
+  ) {
     return state.transport;
   }
   if (state.transport) {
@@ -343,6 +348,9 @@ async function ensureTransport(modeId, options = {}) {
   const t = createTransport(modeId);
   t.onEvent(handleTransportEvent);
   await t.connect(options);
+  if (t.hostInfo) {
+    state.lanInfo = t.hostInfo;
+  }
   state.transport = t;
   state.myId = t.clientId;
   const label = TRANSPORT_MODES.find((m) => m.id === modeId)?.shortName || modeId;
@@ -463,7 +471,7 @@ async function startRoom({ vsBot = false } = {}) {
   const mode = vsBot ? 'local_passplay' : state.selectedTransport;
   try {
     const t = await ensureTransport(mode, {
-      role: state.p2pRole,
+      role: mode === 'wifi_lan' ? 'host' : state.p2pRole,
       nickname: name,
       deviceAddress: state.btAddress,
     });
@@ -485,7 +493,12 @@ async function startRoom({ vsBot = false } = {}) {
 async function handleJoinRoom() {
   const name = state.profile.name?.trim() || 'Guest';
   const code = state.joinCode.trim().toUpperCase();
-  if (state.selectedTransport === 'wifi_lan' && code.length < 3) {
+  const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
+  if (state.selectedTransport === 'wifi_lan' && isNative && !state.lanHostUrl.trim()) {
+    showToast('Paste the Host Phone URL first (e.g. 192.168.43.1:8088)!', 'error');
+    return;
+  }
+  if (state.selectedTransport === 'wifi_lan' && !isNative && code.length < 3) {
     showToast('Enter the 4-letter Room Code first.', 'error');
     return;
   }
@@ -1729,11 +1742,17 @@ function renderHome() {
       <h1>${t('hero_title')}</h1>
       <p>${t('hero_desc')}</p>
       <div class="lan-banner">
-        <div>
-          <span style="color:var(--muted);font-size:12px;">${t('open_other_phones')}</span><br />
-          <span class="lan-url">${lanUrl}</span>
-        </div>
-        <button id="copyLanBtn" class="btn btn-sm btn-ghost">${t('copy_url')}</button>
+        ${Boolean(window.Capacitor?.isNativePlatform?.()) ? `
+          <div style="font-size:12.5px;line-height:1.45;">
+            📱 <strong>Standalone Phone Mode:</strong> Turn on Hotspot or connect to the same Wi-Fi, then tap <strong>Wi-Fi / Hotspot → Create Multiplayer Room</strong> below — no PC needed!
+          </div>
+        ` : `
+          <div>
+            <span style="color:var(--muted);font-size:12px;">${t('open_other_phones')}</span><br />
+            <span class="lan-url">${lanUrl}</span>
+          </div>
+          <button id="copyLanBtn" class="btn btn-sm btn-ghost">${t('copy_url')}</button>
+        `}
       </div>
     </section>
 
@@ -1809,18 +1828,22 @@ function renderHome() {
         <span class="badge ${activeMode.status === 'live' ? 'badge-live' : 'badge-bridge'}">${activeMode.statusLabel}</span>
       </div>
       <div class="transport-grid">
-        ${TRANSPORT_MODES.map((m) => `
-          <button class="transport-card ${state.selectedTransport === m.id ? 'active' : ''} ${m.status !== 'live' ? 'locked' : ''}" data-mode="${m.id}">
+        ${TRANSPORT_MODES.map((m) => {
+          const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
+          const modeLive = m.status === 'live' || isNative;
+          return `
+          <button class="transport-card ${state.selectedTransport === m.id ? 'active' : ''} ${modeLive ? '' : 'locked'}" data-mode="${m.id}">
             <div class="transport-head">
               <div class="transport-name"><span>${m.icon}</span><span>${m.name}</span></div>
-              <span class="badge ${m.status === 'live' ? 'badge-live' : 'badge-bridge'}">${m.status === 'live' ? 'Live' : 'APK'}</span>
+              <span class="badge ${modeLive ? 'badge-live' : 'badge-bridge'}">${modeLive ? 'Live' : 'APK'}</span>
             </div>
             <div class="transport-meta">
               <div><strong>Best:</strong> ${m.bestFor}</div>
               <div><strong>Range:</strong> ${m.range}</div>
             </div>
           </button>
-        `).join('')}
+        `;
+        }).join('')}
       </div>
 
       ${isP2P ? `
@@ -1835,8 +1858,8 @@ function renderHome() {
 
       ${activeMode.id === 'wifi_lan' && Boolean(window.Capacitor?.isNativePlatform?.()) ? `
         <div style="margin-top:10px;font-size:12px;color:var(--muted);">
-          <div style="margin-bottom:4px;">Inside APK, enter PC/Host LAN URL (or use <strong>Nearby / Bluetooth</strong> for phone-to-phone!):</div>
-          <input id="lanHostInput" class="input" style="width:100%;" placeholder="http://10.0.0.3:3000" value="${escapeAttr(state.lanHostUrl)}" />
+          <div style="margin-bottom:4px;"><strong>Host:</strong> Leave blank &amp; tap <em>Create Room</em> to host right on this phone! <strong>Join:</strong> Paste Host URL below:</div>
+          <input id="lanHostInput" class="input" style="width:100%;" placeholder="192.168.43.1:8088 (only needed to JOIN)" value="${escapeAttr(state.lanHostUrl)}" />
         </div>
       ` : ''}
 

@@ -171,7 +171,14 @@ public class LocalTransportPlugin extends Plugin {
                     res.put("serviceId", serviceId);
                     call.resolve(res);
                 })
-                .addOnFailureListener(e -> call.reject("Nearby discovery failed: " + e.getMessage(), e));
+                .addOnFailureListener(e -> {
+                    String msg = e.getMessage() != null ? e.getMessage() : "unknown error";
+                    if (msg.contains("8007") || msg.contains("STATUS_RADIO_ERROR")) {
+                        call.reject("Turn ON Bluetooth & Location first for Nearby P2P (or use Wi-Fi / Hotspot mode!).", e);
+                    } else {
+                        call.reject("Nearby discovery failed: " + msg, e);
+                    }
+                });
         } else {
             AdvertisingOptions options = new AdvertisingOptions.Builder()
                 .setStrategy(Strategy.P2P_STAR)
@@ -183,7 +190,14 @@ public class LocalTransportPlugin extends Plugin {
                     res.put("serviceId", serviceId);
                     call.resolve(res);
                 })
-                .addOnFailureListener(e -> call.reject("Nearby advertising failed: " + e.getMessage(), e));
+                .addOnFailureListener(e -> {
+                    String msg = e.getMessage() != null ? e.getMessage() : "unknown error";
+                    if (msg.contains("8007") || msg.contains("STATUS_RADIO_ERROR")) {
+                        call.reject("Turn ON Bluetooth & Location first for Nearby P2P (or use Wi-Fi / Hotspot mode!).", e);
+                    } else {
+                        call.reject("Nearby advertising failed: " + msg, e);
+                    }
+                });
         }
     }
 
@@ -382,13 +396,24 @@ public class LocalTransportPlugin extends Plugin {
         int port = call.getInt("port", 8088);
         try {
             if (embeddedHttpServer == null) {
-                embeddedHttpServer = new EmbeddedHttpHostServer(getContext(), port);
+                embeddedHttpServer = new EmbeddedHttpHostServer(getContext(), port, new EmbeddedHttpHostServer.PacketListener() {
+                    @Override
+                    public void onPacket(String peerId, String jsonData) {
+                        emitPacket(jsonData, "wifi_lan_host", peerId);
+                    }
+
+                    @Override
+                    public void onDisconnect(String peerId) {
+                        emitStatus("wifi_lan_host", "peer_disconnected", peerId);
+                    }
+                });
             }
             String url = embeddedHttpServer.start();
             JSObject res = new JSObject();
             res.put("ok", true);
             res.put("url", url);
             res.put("ip", embeddedHttpServer.getLocalIpAddress());
+            res.put("port", port);
             call.resolve(res);
         } catch (Exception e) {
             call.reject("Could not start embedded host: " + e.getMessage(), e);
@@ -516,6 +541,14 @@ public class LocalTransportPlugin extends Plugin {
         String mode = call.getString("mode", "nearby");
         String data = call.getString("data", "{}");
         String peerId = call.getString("peerId", null);
+
+        if ("wifi_lan_host".equalsIgnoreCase(mode)) {
+            if (embeddedHttpServer != null) {
+                embeddedHttpServer.enqueueForPeer(peerId, data);
+            }
+            call.resolve();
+            return;
+        }
 
         if ("bluetooth".equalsIgnoreCase(mode)) {
             byte[] framed = (data + "\n").getBytes(StandardCharsets.UTF_8);

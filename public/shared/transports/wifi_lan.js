@@ -1,20 +1,36 @@
 /**
  * LIVE Transport: Wi-Fi / Hotspot / Local LAN.
- * Connects via WebSocket first (`ws://.../ws`); if a webview/proxy blocks WebSockets
- * (e.g. embedded preview panes), seamlessly falls back to HTTP send/poll so the
- * Room Lobby, QR Code, Reactions & Multiplayer ALWAYS work!
+ * - Browser / PC Host: connects via WebSocket first, falls back to HTTP send/poll.
+ * - Android APK Host (blank Host URL): automatically boots the phone's EmbeddedHttpHostServer
+ *   + EmbeddedP2PHost so OTHER Android APKs & iPhones in Safari can join with ZERO PC!
+ * - Android APK Client (with Host URL like 192.168.43.1:8088): connects via CORS HTTP JSON!
  */
 
 import { BaseTransport } from './base.js';
+import { EmbeddedP2PHost } from './p2p_host.js';
+import { MSG } from '../protocol.js';
+
+function normalizeHostUrl(raw) {
+  if (!raw) return null;
+  let u = String(raw).trim().replace(/\/+$/, '');
+  if (!u) return null;
+  if (!/^https?:\/\//i.test(u) && !/^wss?:\/\//i.test(u)) {
+    u = `http://${u}`;
+  }
+  return u;
+}
 
 export class WifiLanTransport extends BaseTransport {
   constructor(serverUrl = null) {
     super('wifi_lan');
-    this.serverUrl = serverUrl ? String(serverUrl).trim().replace(/\/+$/, '') : null;
+    this.serverUrl = normalizeHostUrl(serverUrl);
     this.ws = null;
-    this.mode = null; // 'ws' | 'http'
+    this.mode = null; // 'ws' | 'http' | 'native_host'
+    this.embeddedHost = null;
+    this.hostInfo = null;
     this._pingTimer = null;
     this._pollTimer = null;
+    this._listenersAttached = false;
   }
 
   _httpBase() {
@@ -32,23 +48,87 @@ export class WifiLanTransport extends BaseTransport {
     return `${proto}//${location.host}/ws`;
   }
 
-  async connect(timeoutMs = 1800) {
+  async connect(optionsOrTimeout = 1800) {
+    const isObj = optionsOrTimeout && typeof optionsOrTimeout === 'object';
+    const timeoutMs = isObj ? 1800 : Number(optionsOrTimeout) || 1800;
+    const role = isObj ? optionsOrTimeout.role : 'host';
+    const isNative = typeof window !== 'undefined' && Boolean(window.Capacitor?.isNativePlatform?.());
+    const nativePlugin = isNative ? window.Capacitor?.Plugins?.LocalTransport : null;
+
+    // 1. Inside Android APK with NO external server URL: Host the room right on THIS phone!
+    if (isNative && nativePlugin?.startEmbeddedHost && !this.serverUrl) {
+      if (role === 'client') {
+        throw new Error('Enter the Host Phone URL first (e.g. 192.168.43.1:8088) shown in the Host Lobby!');
+      }
+      await this._connectNativeHost(nativePlugin);
+      this.mode = 'native_host';
+      return;
+    }
+
+    // 2. If pointing to an external phone embedded host (port 8088) inside APK, go straight to HTTP JSON
+    if (this.serverUrl && /:8088\b/.test(this.serverUrl)) {
+      await this._connectHttp();
+      this.mode = 'http';
+      return;
+    }
+
+    // 3. Standard WebSocket first, graceful HTTP fallback
     try {
       await this._connectWs(timeoutMs);
       this.mode = 'ws';
       return;
     } catch {
-      // Fall back cleanly to HTTP JSON transport (works everywhere, including restricted webviews!)
       await this._connectHttp();
       this.mode = 'http';
     }
+  }
+
+  async _connectNativeHost(plugin) {
+    const res = await plugin.startEmbeddedHost({ port: 8088 });
+    this.hostInfo = { lanUrls: [{ ip: res.ip, url: res.url, iface: 'Hotspot / Wi-Fi' }] };
+    this.clientId = 'host_phone';
+
+    if (!this._listenersAttached) {
+      this._listenersAttached = true;
+      plugin.addListener('packet', (payload) => {
+        if (payload?.mode !== 'wifi_lan_host' || !this.embeddedHost) return;
+        try {
+          const msg = JSON.parse(payload.data);
+          this.embeddedHost.handleIncomingPacket(payload.peerId || 'lan_peer', msg);
+        } catch (err) {
+          console.error('[native wifi host parse error]', err);
+        }
+      });
+      plugin.addListener('status', (ev) => {
+        if (ev?.mode === 'wifi_lan_host' && ev.status === 'peer_disconnected' && this.embeddedHost) {
+          this.embeddedHost.handlePeerDisconnected(ev.info);
+        }
+      });
+    }
+
+    this.embeddedHost = new EmbeddedP2PHost(
+      (peerId, obj) => {
+        plugin.sendPayload({ mode: 'wifi_lan_host', peerId, data: JSON.stringify(obj) });
+      },
+      (evt) => this.emit(evt)
+    );
+
+    this.connected = true;
+    this.emit({ type: MSG.WELCOME, clientId: this.clientId, transport: 'wifi_lan' });
+    this.emit({ type: 'TRANSPORT_STATUS', status: 'connected', mode: 'native_host', url: res.url });
   }
 
   _connectWs(timeoutMs) {
     const url = this.resolveUrl();
     return new Promise((resolve, reject) => {
       let settled = false;
-      const ws = new WebSocket(url);
+      let ws;
+      try {
+        ws = new WebSocket(url);
+      } catch (e) {
+        reject(e);
+        return;
+      }
       this.ws = ws;
 
       const timer = setTimeout(() => {
@@ -100,8 +180,16 @@ export class WifiLanTransport extends BaseTransport {
   }
 
   async _connectHttp() {
-    const res = await fetch(`${this._httpBase()}/api/lan/connect`, { method: 'POST' });
-    if (!res.ok) throw new Error('Could not reach LAN host.');
+    const base = this._httpBase();
+    const res = await fetch(`${base}/api/lan/connect`, { method: 'POST' });
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) {
+      throw new Error(
+        base
+          ? `Cannot reach Host at ${base}. Make sure both phones are on the same Wi-Fi / Hotspot!`
+          : 'No LAN server running here. Leave Host URL blank inside APK to host on this phone, or use Nearby P2P / Bluetooth!'
+      );
+    }
     const data = await res.json();
     if (!data.clientId) throw new Error('Missing clientId from LAN host.');
     this.clientId = data.clientId;
@@ -117,7 +205,7 @@ export class WifiLanTransport extends BaseTransport {
       if (!this.connected || this.mode !== 'http' || !this.clientId) return;
       try {
         const res = await fetch(`${this._httpBase()}/api/lan/poll?clientId=${encodeURIComponent(this.clientId)}`);
-        if (res.ok) {
+        if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
           const data = await res.json();
           for (const raw of data.messages || []) {
             try {
@@ -129,7 +217,7 @@ export class WifiLanTransport extends BaseTransport {
         }
       } catch {}
     };
-    this._pollTimer = setInterval(poll, 450);
+    this._pollTimer = setInterval(poll, 420);
     setTimeout(poll, 40);
   }
 
@@ -157,6 +245,10 @@ export class WifiLanTransport extends BaseTransport {
   }
 
   async send(msg) {
+    if (this.mode === 'native_host' && this.embeddedHost) {
+      this.embeddedHost.handleLocalCommand({ ...msg, transport: 'wifi_lan' });
+      return;
+    }
     if (this.mode === 'ws') {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
         throw new Error('Not connected to Wi-Fi / LAN host.');
@@ -171,11 +263,10 @@ export class WifiLanTransport extends BaseTransport {
         body: JSON.stringify({ clientId: this.clientId, msg }),
       });
       if (!res.ok) throw new Error('Failed to send message to LAN host.');
-      // Immediate poll so UI reacts instantly!
       setTimeout(async () => {
         try {
           const p = await fetch(`${this._httpBase()}/api/lan/poll?clientId=${encodeURIComponent(this.clientId)}`);
-          if (p.ok) {
+          if (p.ok && (p.headers.get('content-type') || '').includes('application/json')) {
             const data = await p.json();
             for (const raw of data.messages || []) {
               try { this.emit(JSON.parse(raw)); } catch {}
@@ -195,6 +286,10 @@ export class WifiLanTransport extends BaseTransport {
     const oldMode = this.mode;
     this.connected = false;
     this.mode = null;
+    this.embeddedHost = null;
+    if (oldMode === 'native_host') {
+      try { await window.Capacitor?.Plugins?.LocalTransport?.stopEmbeddedHost?.(); } catch {}
+    }
     if (this.ws) {
       try { this.ws.close(1000, 'user disconnect'); } catch {}
       this.ws = null;

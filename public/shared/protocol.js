@@ -34,7 +34,7 @@ export const TRANSPORT_MODES = [
     name: 'Wi-Fi / Hotspot',
     shortName: 'Wi-Fi / LAN',
     icon: '📶',
-    bestFor: '2–6 players (all 9 games + QR instant join)',
+    bestFor: '2–6 players (all 23 games + QR instant join)',
     range: 'Router / Hotspot (~30–50m)',
     platforms: ['Android', 'iOS', 'Web'],
     status: 'live',
