@@ -53,7 +53,7 @@ public class EmbeddedHttpHostServer {
         if (running) return "http://" + getLocalIpAddress() + ":" + port;
         serverSocket = new ServerSocket(port);
         running = true;
-        pool.execute(() => {
+        pool.execute(() -> {
             while (running) {
                 try {
                     Socket client = serverSocket.accept();
