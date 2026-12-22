@@ -384,9 +384,14 @@ public class LocalTransportPlugin extends Plugin {
         );
         java.io.File[] candidates = new java.io.File[] {
             new java.io.File(ext, "PSP/SYSTEM/ppsspp.ini"),
+            new java.io.File(ext, "PSP/PSP/SYSTEM/ppsspp.ini"),
             new java.io.File(dl, "PSP/SYSTEM/ppsspp.ini"),
+            new java.io.File(dl, "PSP/PSP/SYSTEM/ppsspp.ini"),
             new java.io.File(dl, "retro games/PSP/SYSTEM/ppsspp.ini"),
+            new java.io.File(dl, "retro games/PSP/PSP/SYSTEM/ppsspp.ini"),
             new java.io.File(docs, "PSP/SYSTEM/ppsspp.ini"),
+            new java.io.File(docs, "PSP/PSP/SYSTEM/ppsspp.ini"),
+            new java.io.File(dl, "SYSTEM/ppsspp.ini"),
         };
         for (java.io.File f : candidates) {
             if (f.exists() && f.isFile() && f.canRead() && f.canWrite()) {

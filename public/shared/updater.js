@@ -3,7 +3,7 @@
  * Gracefully handles offline mode with zero errors or crashes.
  */
 
-export const APP_VERSION = '1.3.5';
+export const APP_VERSION = '1.3.6';
 export const RELEASES_REPO = 'shobesalas-pixel/crazy-games';
 export const PERMANENT_APK_URL = `https://github.com/${RELEASES_REPO}/releases/latest/download/CrazyGames-release.apk`;
 export const RELEASES_PAGE_URL = `https://github.com/${RELEASES_REPO}/releases/latest`;

@@ -102,7 +102,7 @@ jobs:
               --title "Crazy Games $TAG (Developer: R.D.L 👑)" \
               --notes "Official signed Android APK for **Crazy Games $TAG** (Developer: R.D.L 👑)
 
-          - **PPSSPP Auto-Config + 1-Tap Helper (Option A + B):** Automatically edits **ppsspp.ini** (WLAN ON, PRO Ad-Hoc Server ON/OFF, Host IP, unique MAC address) on PC and on Android when PPSSPP Memory Stick is in a public folder like **/sdcard/PSP/**, plus adds a **Set & Open PPSSPP** button that copies the IP and opens PPSSPP immediately on every phone!
+          - **PPSSPP Auto-Config + 1-Tap Helper (Option A + B):** Auto-detects **ppsspp.ini** across standard and nested Android folders (including **Download/PSP/PSP/SYSTEM/ppsspp.ini**!), auto-configures WLAN / PRO Ad-Hoc / Host IP / unique MAC, plus adds **Set & Open PPSSPP** on every phone!
           - **Bugfix (Host Room Failed to fetch):** Always starts this phone's embedded server when tapping **Host Room**, ignoring any stale saved Host URL.
           - **Auto-Created Retro Folder**, **PPSSPP Dual Hotspot + Wi-Fi IP Matchmaker**, **QR IP Switcher**, **SHAREit-Style Radar Scanner**, and **23 Playable Games** with smooth animations!
 
