@@ -126,7 +126,7 @@ const state = {
   searchQuery: '',
   apkDownloadUrl: localStorage.getItem('cg_apk_url') || PERMANENT_APK_URL,
   updateInfo: null,
-  selectedTransport: 'local_passplay',
+  selectedTransport: 'wifi_lan',
   selectedGameId: 'snake_ladder',
   botLevel: 'normal',
   p2pRole: 'host', // 'host' | 'client' for Nearby / Bluetooth
@@ -488,7 +488,7 @@ async function startRoom({ vsBot = false } = {}) {
   const mode = vsBot ? 'local_passplay' : state.selectedTransport;
   try {
     const t = await ensureTransport(mode, {
-      role: mode === 'wifi_lan' ? 'host' : state.p2pRole,
+      role: mode === 'wifi_lan' || mode === 'nearby' ? 'host' : state.p2pRole,
       nickname: name,
       deviceAddress: state.btAddress,
     });
@@ -1818,9 +1818,12 @@ function renderHome() {
           </button>
         `).join('')}
       </div>
-      <button id="playVsBotBtn" class="btn btn-primary" style="width:100%;">
-        🤖 ${t('play_vs_bot', { game: getGame(state.selectedGameId)?.name, lvl: state.botLevel.toUpperCase() })}
-      </button>
+      <div class="form-row">
+        <button id="playVsBotBtn" class="btn btn-primary" style="flex:2;">
+          🤖 ${t('play_vs_bot', { game: getGame(state.selectedGameId)?.name, lvl: state.botLevel.toUpperCase() })}
+        </button>
+        <button id="openPassPlayBtn" class="btn btn-ghost" style="flex:1;">📱 Pass &amp; Play</button>
+      </div>
     </section>
 
     <section class="card" style="border-color:var(--accent-border);">
@@ -1842,21 +1845,21 @@ function renderHome() {
 
     <section class="card">
       <div class="section-title">
-        <span>${t('sec_connection')}</span>
-        <span class="badge ${activeMode.status === 'live' ? 'badge-live' : 'badge-bridge'}">${activeMode.statusLabel}</span>
+        <span>3. Play with Friends</span>
+        <span class="badge badge-live">Zero Internet</span>
       </div>
       <div class="transport-grid">
-        ${TRANSPORT_MODES.map((m) => {
+        ${TRANSPORT_MODES.filter((m) => m.id === 'wifi_lan' || m.id === 'nearby').map((m) => {
           const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
           const modeLive = m.status === 'live' || isNative;
           return `
-          <button class="transport-card ${state.selectedTransport === m.id ? 'active' : ''} ${modeLive ? '' : 'locked'}" data-mode="${m.id}">
+          <button class="transport-card ${state.selectedTransport === m.id ? 'active' : ''}" data-mode="${m.id}">
             <div class="transport-head">
               <div class="transport-name"><span>${m.icon}</span><span>${m.name}</span></div>
               <span class="badge ${modeLive ? 'badge-live' : 'badge-bridge'}">${modeLive ? 'Live' : 'APK'}</span>
             </div>
             <div class="transport-meta">
-              <div><strong>Best:</strong> ${m.bestFor}</div>
+              <div><strong>Best:</strong> ${m.id === 'wifi_lan' ? 'Android + iPhone QR (all 23 games!)' : 'Android ↔ Android (zero Hotspot!)'}</div>
               <div><strong>Range:</strong> ${m.range}</div>
             </div>
           </button>
@@ -1864,35 +1867,33 @@ function renderHome() {
         }).join('')}
       </div>
 
-      ${isP2P ? `
-        <div class="bot-level-row" style="margin-top:10px;">
-          <button type="button" class="bot-pill ${state.p2pRole === 'host' ? 'active' : ''}" data-p2p-role="host">👑 Host Room on This Phone</button>
-          <button type="button" class="bot-pill ${state.p2pRole === 'client' ? 'active' : ''}" data-p2p-role="client">📲 Join Nearby Host</button>
-        </div>
-        ${activeMode.id === 'bluetooth' && state.p2pRole === 'client' ? `
-          <input id="btAddrInput" class="input" style="width:100%;margin-top:8px;" placeholder="Host Bluetooth MAC (e.g. AA:BB:CC:DD:EE:FF)" value="${escapeAttr(state.btAddress)}" />
-        ` : ''}
-      ` : ''}
-
-      ${activeMode.id === 'wifi_lan' && Boolean(window.Capacitor?.isNativePlatform?.()) ? `
-        <div style="margin-top:10px;font-size:12px;color:var(--muted);">
-          <div style="margin-bottom:4px;"><strong>Host:</strong> Leave blank &amp; tap <em>Create Room</em> to host right on this phone! <strong>Join:</strong> Paste Host URL below:</div>
-          <input id="lanHostInput" class="input" style="width:100%;" placeholder="192.168.43.1:8088 (only needed to JOIN)" value="${escapeAttr(state.lanHostUrl)}" />
-        </div>
-      ` : ''}
-
       <div class="form-row" style="margin-top:12px;">
-        <button id="createBtn" class="btn btn-primary" style="flex:1;">
-          ${activeMode.id === 'local_passplay' ? `📱 ${t('open_local_lobby')}` : `＋ ${t('create_room')}`}
-        </button>
-        ${activeMode.id === 'wifi_lan' || activeMode.id === 'nearby' ? `<button type="button" id="secRadarBtn" class="btn btn-sky">📡 Radar</button>` : ''}
+        <button id="createBtn" class="btn btn-primary" style="flex:1;">👑 Host Room (${activeMode?.id === 'nearby' ? 'Nearby P2P' : 'Wi-Fi / Hotspot'})</button>
+        <button type="button" id="secRadarBtn" class="btn btn-sky" style="flex:1;">📡 Find Friends (Radar)</button>
       </div>
-      ${activeMode.id !== 'local_passplay' ? `
-        <div class="form-row" style="margin-top:8px;">
-          ${activeMode.id === 'wifi_lan' ? `<input id="codeInput" class="input input-code" type="text" maxlength="6" placeholder="CODE" value="${escapeAttr(state.joinCode)}" />` : ''}
-          <button id="joinBtn" class="btn btn-sky" style="flex:1;">→ ${t('join_room')}</button>
+
+      <details style="margin-top:12px;background:var(--bg-soft);border:1px solid var(--border);border-radius:12px;padding:8px 12px;">
+        <summary style="cursor:pointer;font-size:12.5px;font-weight:700;color:var(--muted);">Manual Join (IP / Code / Bluetooth)</summary>
+        <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+          ${Boolean(window.Capacitor?.isNativePlatform?.()) ? `
+            <input id="lanHostInput" class="input" style="width:100%;" placeholder="Host URL e.g. 192.168.43.1:8088" value="${escapeAttr(state.lanHostUrl)}" />
+          ` : ''}
+          <div class="form-row">
+            <input id="codeInput" class="input input-code" type="text" maxlength="6" placeholder="CODE" value="${escapeAttr(state.joinCode)}" />
+            <button id="joinBtn" class="btn btn-sky" style="flex:1;">→ ${t('join_room')}</button>
+          </div>
+          <div style="border-top:1px solid var(--border);padding-top:8px;">
+            <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px;">🔵 Direct Bluetooth Classic Fallback (2P Android):</div>
+            <div class="bot-level-row" style="margin-bottom:6px;">
+              <button type="button" class="bot-pill ${state.selectedTransport === 'bluetooth' && state.p2pRole === 'host' ? 'active' : ''}" data-bt-quick="host">Host BT</button>
+              <button type="button" class="bot-pill ${state.selectedTransport === 'bluetooth' && state.p2pRole === 'client' ? 'active' : ''}" data-bt-quick="client">Join BT</button>
+            </div>
+            ${state.selectedTransport === 'bluetooth' && state.p2pRole === 'client' ? `
+              <input id="btAddrInput" class="input" style="width:100%;margin-bottom:6px;" placeholder="Host Bluetooth MAC (e.g. AA:BB:CC:DD:EE:FF)" value="${escapeAttr(state.btAddress)}" />
+            ` : ''}
+          </div>
         </div>
-      ` : ''}
+      </details>
     </section>
   `;
 
@@ -1915,6 +1916,19 @@ function renderHome() {
     }
   });
   mainView.querySelector('#playVsBotBtn')?.addEventListener('click', () => startRoom({ vsBot: true }));
+  mainView.querySelector('#openPassPlayBtn')?.addEventListener('click', async () => {
+    const prev = state.selectedTransport;
+    state.selectedTransport = 'local_passplay';
+    await startRoom({ vsBot: false });
+    state.selectedTransport = prev === 'local_passplay' ? 'wifi_lan' : prev;
+  });
+  mainView.querySelectorAll('[data-bt-quick]').forEach((b) => {
+    b.addEventListener('click', () => {
+      state.selectedTransport = 'bluetooth';
+      state.p2pRole = b.dataset.btQuick;
+      render();
+    });
+  });
   mainView.querySelector('#openRetroBtn')?.addEventListener('click', async () => {
     playClick();
     state.retroMode = 'arcade';
