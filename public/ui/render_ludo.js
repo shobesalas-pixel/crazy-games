@@ -130,10 +130,11 @@ export function renderLudo(container, ctx) {
     group.forEach(({ p, tIdx, pos }, i) => {
       const [ox, oy] = group.length === 1 ? [0, 0] : offsets[i % offsets.length];
       const selectable = p.id === active.id && validSet.has(tIdx);
+      const isLastTok = gameState.lastMove && gameState.lastMove.playerId === p.id && gameState.lastMove.tokenIndex === tIdx;
       tokensMarkup.push(`
         <button
           type="button"
-          class="ludo-token ${selectable ? 'selectable' : ''}"
+          class="ludo-token ${selectable ? 'selectable' : ''} ${isLastTok ? 'anim-bounce-in' : ''}"
           data-token="${tIdx}"
           style="left:${(pos.x + ox).toFixed(2)}%;top:${(pos.y + oy).toFixed(2)}%;background:${p.color};"
           ${selectable ? '' : 'disabled'}

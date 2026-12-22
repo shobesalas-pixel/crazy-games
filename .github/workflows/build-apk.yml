@@ -100,7 +100,13 @@ jobs:
           else
             gh release create "$TAG" CrazyGames-release.apk \
               --title "Crazy Games $TAG (Developer: R.D.L 👑)" \
-              --notes "Official signed Android APK for **Crazy Games $TAG** — 19 playable offline/LAN board, card & party games, smooth animations, Virtual Coins Shop, Barkada Tournament, Party Gauntlet, Daily Chess Puzzles & In-App Update Checker!
+              --notes "Official signed Android APK for **Crazy Games $TAG** (Developer: R.D.L 👑)
+
+          - **Bugfix:** Fixed the Solo Bot / Pass & Play Lobby crash (activeMode is not defined) when tapping Play on Snake & Ladder and other games!
+          - **23 Playable Games** (+ Pinoy Henyo, Perya Color Game, Reaction Duel & Tong-its!)
+          - **Extra Animations:** Ludo token hop, Sungka shell bounce, Snake & Ladder hop/climb/bite!
+          - **In-Lobby Quick Rules**, **Victory Share Card (PNG)**, **Profile Backup/Restore**, **Keep Screen Awake & Fullscreen**!
+          - **Staged Embedded Android Hotspot Host** ready for future LAN phone hosting!
 
           **Permanent Download Link:**
           https://github.com/${{ github.repository }}/releases/latest/download/CrazyGames-release.apk" \

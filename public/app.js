@@ -73,6 +73,11 @@ import { renderEmojiQuiz } from './ui/render_emoji_quiz.js';
 import { renderDotsBoxes } from './ui/render_dots_boxes.js';
 import { renderSos } from './ui/render_sos.js';
 import { renderReversi } from './ui/render_reversi.js';
+import { renderPinoyHenyo } from './ui/render_pinoy_henyo.js';
+import { renderColorGame } from './ui/render_color_game.js';
+import { renderReactionDuel } from './ui/render_reaction_duel.js';
+import { renderTongits, resetTongitsUi } from './ui/render_tongits.js';
+import { shareOrDownloadVictoryCard } from './shared/share_card.js';
 import { TOURNAMENT_GAMES, createTournament, advanceWinner } from './shared/tournament.js';
 import { SHOP_ITEMS, isItemUnlocked, buyShopItem, getFrameStyle } from './shared/shop.js';
 import { createGauntlet, recordGauntletWinner } from './shared/gauntlet.js';
@@ -225,7 +230,29 @@ function resetAllGameUi() {
   resetDamaUi();
   resetPusoyUi();
   resetCrazy8sUi();
+  resetTongitsUi();
   resetSnakeLadderAnim();
+}
+
+let wakeLockSentinel = null;
+async function toggleWakeLock(enable) {
+  try {
+    if (enable && navigator.wakeLock?.request) {
+      wakeLockSentinel = await navigator.wakeLock.request('screen');
+      return true;
+    } else if (!enable && wakeLockSentinel) {
+      await wakeLockSentinel.release();
+      wakeLockSentinel = null;
+    }
+  } catch {}
+  return false;
+}
+
+function toggleFullscreen() {
+  try {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  } catch {}
 }
 
 let turnTimerHandle = null;
@@ -995,6 +1022,13 @@ function renderSettingsModal() {
       </section>
 
       <div class="form-row">
+        <button type="button" id="pfExportBtn" class="btn btn-sky btn-sm" style="flex:1;">💾 Backup Profile</button>
+        <label class="btn btn-ghost btn-sm upload-btn" style="flex:1;">
+          📥 Restore Profile
+          <input id="pfImportFile" type="file" accept=".json,application/json" />
+        </label>
+      </div>
+      <div class="form-row">
         <button type="button" id="pfReopenOb" class="btn btn-ghost btn-sm" style="flex:1;">Welcome Setup</button>
         <button type="button" id="pfResetStats" class="btn btn-danger btn-sm">Reset Stats</button>
       </div>
@@ -1200,6 +1234,10 @@ function renderSettingsModal() {
         <div class="setting-control-head"><span>✏️ Word Guess Custom Secret Word (Optional)</span></div>
         <input id="hmCustomInput" class="input" maxlength="14" placeholder="Leave blank for random Pinoy word…" value="${escapeAttr(cfg.hangmanCustomWord || '')}" style="font-size:12.5px;padding:8px 10px;width:100%;" />
       </div>
+      <div class="form-row">
+        <button type="button" id="wakeLockBtn" class="btn btn-sm btn-sky" style="flex:1;">🔆 ${wakeLockSentinel ? 'Keep Screen ON: Active' : 'Keep Screen Awake'}</button>
+        <button type="button" id="fullscreenBtn" class="btn btn-sm btn-ghost" style="flex:1;">⛶ Fullscreen</button>
+      </div>
     `;
   } else if (page === 'language') {
     const curLang = getLang();
@@ -1240,7 +1278,7 @@ function renderSettingsModal() {
       <section class="card" style="padding:12px;">
         <div class="section-title" style="margin-bottom:6px;">Required Companion Apps (Optional for Retro)</div>
         <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45;">
-          All 19 board, card &amp; party games run <strong>100% inside Crazy Games</strong> (no extra install!).<br/>
+          All 23 board, card &amp; party games run <strong>100% inside Crazy Games</strong> (no extra install!).<br/>
           Only install <strong>PPSSPP</strong> if you want to play PSP <code>.iso/.cso</code> games:
         </div>
         <div style="display:flex;flex-direction:column;gap:6px;">
@@ -1266,8 +1304,8 @@ function renderSettingsModal() {
         <h3 style="margin:10px 0 4px;">Crazy Games v${APP_VERSION}</h3>
         <div class="dev-credit" style="margin:6px 0 12px;">Developer: R.D.L 👑</div>
         <div style="font-size:13px;color:var(--muted);line-height:1.55;margin-bottom:12px;">
-          19 Playable Games: Snake &amp; Ladder, Ludo, Chess, Dama, Sungka, Connect 4, Battleship, Pinoy Bingo, Word Guess, Memory Match, Pusoy Dos, Crazy 8s, Tic-Tac-Toe, Lucky 9, Pinoy Trivia, Emoji Quiz, Dots &amp; Boxes, SOS &amp; Reversi.<br/>
-          Features: Smooth Animations · Barkada Tournament (LAN Sync!) · Party Gauntlet · Daily Chess Puzzles · Virtual Coins Shop · Head-to-Head Rivalries · PWA Offline Install!
+          23 Playable Games: Snake &amp; Ladder, Ludo, Chess, Dama, Sungka, Connect 4, Battleship, Pinoy Bingo, Word Guess, Memory Match, Pusoy Dos, Crazy 8s, Tic-Tac-Toe, Lucky 9, Pinoy Trivia, Emoji Quiz, Dots &amp; Boxes, SOS, Reversi, Pinoy Henyo, Color Game, Reaction Duel &amp; Tong-its!<br/>
+          Features: Victory Share Cards · Profile Backup/Restore · In-Lobby Quick Rules · Wake Lock &amp; Fullscreen · Smooth Animations · Coins Shop · Tournament (LAN Sync!) · Party Gauntlet · Daily Chess Puzzles!
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
           <button type="button" id="checkUpdateBtn" class="btn btn-sky btn-sm" style="flex:1;">🔄 Check for Updates</button>
@@ -1381,6 +1419,48 @@ function renderSettingsModal() {
       playClick();
       renderSettingsModal();
     });
+  });
+  modalRoot.querySelector('#pfExportBtn')?.addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(state.profile, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `crazy-games-profile-${(state.profile.name || 'player').replace(/\W+/g, '_')}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast('Profile backup downloaded!', 'ok');
+  });
+  modalRoot.querySelector('#pfImportFile')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (!parsed || typeof parsed !== 'object') throw new Error('Invalid backup file.');
+      state.profile = { ...state.profile, ...parsed };
+      saveProfile(state.profile);
+      applyBackground(state.profile);
+      updateHeaderUi();
+      playWin();
+      renderSettingsModal();
+      showToast('Profile restored successfully!', 'ok');
+    } catch (err) {
+      playError();
+      showToast(err.message || 'Could not import backup.', 'error');
+    }
+  });
+  modalRoot.querySelector('#wakeLockBtn')?.addEventListener('click', async () => {
+    if (wakeLockSentinel) {
+      await toggleWakeLock(false);
+      showToast('Wake Lock turned off.', 'ok');
+    } else {
+      const ok = await toggleWakeLock(true);
+      showToast(ok ? 'Screen will stay awake! 🔆' : 'Wake Lock not supported on this browser.', ok ? 'ok' : 'error');
+    }
+    renderSettingsModal();
+  });
+  modalRoot.querySelector('#fullscreenBtn')?.addEventListener('click', () => {
+    toggleFullscreen();
+    playClick();
   });
   modalRoot.querySelector('#pfReopenOb')?.addEventListener('click', () => {
     state.settingsOpen = false;
@@ -1928,14 +2008,7 @@ function renderLobby() {
       </div>
 
       ${isLocal && room.players.length < game.maxPlayers ? `
-        ${activeMode.id === 'wifi_lan' && Boolean(window.Capacitor?.isNativePlatform?.()) ? `
-        <div style="margin-top:10px;font-size:12px;color:var(--muted);">
-          <div style="margin-bottom:4px;">Inside APK, enter PC/Host LAN URL (or use <strong>Nearby / Bluetooth</strong> for phone-to-phone!):</div>
-          <input id="lanHostInput" class="input" style="width:100%;" placeholder="http://10.0.0.3:3000" value="${escapeAttr(state.lanHostUrl)}" />
-        </div>
-      ` : ''}
-
-      <div class="form-row" style="margin-top:12px;">
+        <div class="form-row" style="margin-top:12px;">
           <input id="newLocalName" class="input" maxlength="18" placeholder="Add human player name…" />
           <button id="addLocalBtn" class="btn btn-sky">＋ Human</button>
           <button id="addBotBtn" class="btn btn-primary">＋ AI Bot (${state.botLevel})</button>
@@ -1989,6 +2062,32 @@ function renderLobby() {
       </section>
     ` : ''}
 
+    ${!isRetroLobby && isHost && ['snake_ladder', 'crazy8s', 'bingo', 'chess', 'hangman'].includes(room.gameId) ? `
+      <section class="card">
+        <div class="section-title"><span>⚙ Quick House Rules (${game.name})</span></div>
+        <div class="form-row" style="flex-wrap:wrap;">
+          ${room.gameId === 'snake_ladder' ? `
+            <button type="button" class="btn btn-sm ${getSettings().snlBounce !== false ? 'btn-primary' : 'btn-ghost'}" data-qr="snlBounce">Exact-100 Bounce: ${getSettings().snlBounce !== false ? 'ON' : 'OFF'}</button>
+            <button type="button" class="btn btn-sm ${getSettings().snlBonusSix !== false ? 'btn-primary' : 'btn-ghost'}" data-qr="snlBonusSix">Bonus on 6: ${getSettings().snlBonusSix !== false ? 'ON' : 'OFF'}</button>
+          ` : room.gameId === 'crazy8s' ? `
+            <button type="button" class="btn btn-sm ${getSettings().c8StackPlusTwo ? 'btn-primary' : 'btn-ghost'}" data-qr="c8StackPlusTwo">Stack +2 Cards: ${getSettings().c8StackPlusTwo ? 'ON' : 'OFF'}</button>
+          ` : room.gameId === 'bingo' ? `
+            ${[['line', 'Line'], ['four_corners', '4 Corners'], ['x_pattern', 'X-Pattern'], ['blackout', 'Blackout']].map(([id, lbl]) => `
+              <button type="button" class="btn btn-sm ${(getSettings().bingoPattern || 'line') === id ? 'btn-primary' : 'btn-ghost'}" data-qr-bpat="${id}">${lbl}</button>
+            `).join('')}
+          ` : room.gameId === 'chess' ? `
+            ${[[0, 'Clock: Off'], [1, '1 min'], [3, '3 min'], [5, '5 min']].map(([m, lbl]) => `
+              <button type="button" class="btn btn-sm ${(getSettings().chessBlitzMin || 0) === m ? 'btn-primary' : 'btn-ghost'}" data-qr-blitz="${m}">${lbl}</button>
+            `).join('')}
+          ` : room.gameId === 'hangman' ? `
+            ${['All', 'Pagkain', 'Lugar', 'Hayop', 'Laro', 'Kultura'].map((cat) => `
+              <button type="button" class="btn btn-sm ${(getSettings().hangmanCategory || 'All') === cat ? 'btn-primary' : 'btn-ghost'}" data-qr-hcat="${cat}">${cat}</button>
+            `).join('')}
+          ` : ''}
+        </div>
+      </section>
+    ` : ''}
+
     ${renderChatDrawerHtml()}
 
     <div class="form-row" style="margin-top:10px;">
@@ -2025,6 +2124,24 @@ function renderLobby() {
   });
   mainView.querySelectorAll('[data-switch]').forEach((btn) => {
     btn.addEventListener('click', () => state.transport.send({ type: MSG.SELECT_GAME, gameId: btn.dataset.switch }));
+  });
+  mainView.querySelectorAll('[data-qr]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const k = btn.dataset.qr;
+      const cur = getSettings()[k];
+      updateSettings({ [k]: k === 'c8StackPlusTwo' ? !cur : cur === false });
+      playClick();
+      renderLobby();
+    });
+  });
+  mainView.querySelectorAll('[data-qr-bpat]').forEach((btn) => {
+    btn.addEventListener('click', () => { updateSettings({ bingoPattern: btn.dataset.qrBpat }); playClick(); renderLobby(); });
+  });
+  mainView.querySelectorAll('[data-qr-blitz]').forEach((btn) => {
+    btn.addEventListener('click', () => { updateSettings({ chessBlitzMin: Number(btn.dataset.qrBlitz) }); playClick(); renderLobby(); });
+  });
+  mainView.querySelectorAll('[data-qr-hcat]').forEach((btn) => {
+    btn.addEventListener('click', () => { updateSettings({ hangmanCategory: btn.dataset.qrHcat }); playClick(); renderLobby(); });
   });
 
   if (isRetroLobby) {
@@ -2139,6 +2256,7 @@ function renderGame() {
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button id="gameHowBtn" class="btn btn-sm btn-sky">${t('how_to_play')}</button>
+        ${room.gameState?.status === 'finished' ? `<button id="shareWinBtn" class="btn btn-sm btn-primary">📸 Share Win!</button>` : ''}
         ${isLocal && (room.gameId === 'chess' || room.gameId === 'dama') ? `<button id="undoMoveBtn" class="btn btn-sm btn-ghost">↩ Undo</button>` : ''}
         ${!isLocal && room.players.findIndex((p) => p.id === state.myId) >= game.maxPlayers ? `<button id="cheerBtn" class="btn btn-sm btn-primary">📣 Cheer!</button>` : ''}
         ${isHost ? `<button id="rematchBtn" class="btn btn-sm btn-primary">↻ ${t('rematch')}</button>` : ''}
@@ -2158,6 +2276,18 @@ function renderGame() {
   mainView.querySelector('#gameHowBtn')?.addEventListener('click', () => {
     playClick();
     openTutorialModal(room.gameId);
+  });
+  mainView.querySelector('#shareWinBtn')?.addEventListener('click', async () => {
+    const winP = room.gameState?.players?.find((pl) => pl.id === room.gameState?.winnerId);
+    const oppP = room.gameState?.players?.find((pl) => pl.id !== room.gameState?.winnerId);
+    await shareOrDownloadVictoryCard({
+      playerName: winP?.name || state.profile.name || 'Champion',
+      gameName: game.name,
+      gameIcon: game.icon,
+      opponentName: oppP?.name || '',
+      themeColor: THEME_META[document.documentElement.getAttribute('data-theme') || 'gold']?.metaColor || '#f59e0b',
+    });
+    showToast('Victory card ready! 📸', 'ok');
   });
   mainView.querySelector('#undoMoveBtn')?.addEventListener('click', () => {
     playClick();
@@ -2228,6 +2358,10 @@ function renderGame() {
   else if (room.gameId === 'dots_boxes') renderDotsBoxes(mount, ctx);
   else if (room.gameId === 'sos') renderSos(mount, ctx);
   else if (room.gameId === 'reversi') renderReversi(mount, ctx);
+  else if (room.gameId === 'pinoy_henyo') renderPinoyHenyo(mount, ctx);
+  else if (room.gameId === 'color_game') renderColorGame(mount, ctx);
+  else if (room.gameId === 'reaction_duel') renderReactionDuel(mount, ctx);
+  else if (room.gameId === 'tongits') renderTongits(mount, ctx);
 
   // Chess Blitz Clocks (1m / 3m / 5m)
   const blitzMin = getSettings().chessBlitzMin || 0;

@@ -82,6 +82,7 @@ public class LocalTransportPlugin extends Plugin {
     private final List<BluetoothSocket> btSockets = Collections.synchronizedList(new ArrayList<>());
     private final Map<String, BluetoothSocket> btSocketByPeer = Collections.synchronizedMap(new HashMap<>());
     private volatile BluetoothServerSocket btServerSocket;
+    private EmbeddedHttpHostServer embeddedHttpServer;
     private final ExecutorService executor = Executors.newCachedThreadPool();
 
     private ConnectionsClient getNearby() {
@@ -377,6 +378,32 @@ public class LocalTransportPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void startEmbeddedHost(PluginCall call) {
+        int port = call.getInt("port", 8088);
+        try {
+            if (embeddedHttpServer == null) {
+                embeddedHttpServer = new EmbeddedHttpHostServer(getContext(), port);
+            }
+            String url = embeddedHttpServer.start();
+            JSObject res = new JSObject();
+            res.put("ok", true);
+            res.put("url", url);
+            res.put("ip", embeddedHttpServer.getLocalIpAddress());
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Could not start embedded host: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void stopEmbeddedHost(PluginCall call) {
+        if (embeddedHttpServer != null) {
+            embeddedHttpServer.stop();
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
     public void stopNearby(PluginCall call) {
         try {
             ConnectionsClient c = getNearby();
@@ -603,6 +630,9 @@ public class LocalTransportPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        if (embeddedHttpServer != null) {
+            embeddedHttpServer.stop();
+        }
         executor.shutdownNow();
         super.handleOnDestroy();
     }

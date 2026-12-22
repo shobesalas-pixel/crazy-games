@@ -21,6 +21,10 @@ import * as emojiQuiz from '../public/shared/games/emoji_quiz.js';
 import * as dotsBoxes from '../public/shared/games/dots_boxes.js';
 import * as sos from '../public/shared/games/sos.js';
 import * as reversi from '../public/shared/games/reversi.js';
+import * as pinoyHenyo from '../public/shared/games/pinoy_henyo.js';
+import * as colorGame from '../public/shared/games/color_game.js';
+import * as reactionDuel from '../public/shared/games/reaction_duel.js';
+import * as tongits from '../public/shared/games/tongits.js';
 import { createGauntlet, recordGauntletWinner } from '../public/shared/gauntlet.js';
 import { buyShopItem, isItemUnlocked } from '../public/shared/shop.js';
 import { CHESS_PUZZLES } from '../public/shared/chess_puzzles.js';
@@ -36,7 +40,7 @@ test('Registry auto-detects engine profiles for every game', () => {
   const playable = getPlayableGames();
   assert.deepEqual(
     playable.map((g) => g.id).sort(),
-    ['battleship', 'bingo', 'chess', 'connect4', 'crazy8s', 'dama', 'dots_boxes', 'emoji_quiz', 'hangman', 'lucky9', 'ludo', 'memory', 'pusoy_dos', 'reversi', 'snake_ladder', 'sos', 'sungka', 'tictactoe', 'trivia']
+    ['battleship', 'bingo', 'chess', 'color_game', 'connect4', 'crazy8s', 'dama', 'dots_boxes', 'emoji_quiz', 'hangman', 'lucky9', 'ludo', 'memory', 'pinoy_henyo', 'pusoy_dos', 'reaction_duel', 'reversi', 'snake_ladder', 'sos', 'sungka', 'tictactoe', 'tongits', 'trivia']
   );
   assert.equal(detectEngineProfile('snake_ladder').id, '2d-board');
   assert.equal(detectEngineProfile('ludo').id, '2d-board');
@@ -581,4 +585,36 @@ test('Ultimate Party Edition: 6 new games, Bingo patterns, Custom Hangman, Shop 
   assert.equal(compareSemver('1.0.1', '1.0.0'), 1);
   assert.equal(compareSemver('v1.2.0', '1.10.0'), -1);
   assert.equal(compareSemver('1.0.0', 'v1.0.0'), 0);
+
+  // v1.1.0: Pinoy Henyo
+  let ph = pinoyHenyo.createInitialState([{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }]);
+  ph = pinoyHenyo.applyAction(ph, 'p2', { type: 'CLUE', label: 'OO' }).state;
+  assert.equal(ph.clues[0].label, 'OO');
+  ph = pinoyHenyo.applyAction(ph, 'p1', { type: 'GOT_IT' }).state;
+  assert.equal(ph.players[0].score, 10);
+
+  // v1.1.0: Perya Color Game
+  let cg = colorGame.createInitialState([{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }]);
+  cg = colorGame.applyAction(cg, 'p1', { type: 'BET', color: 'red', amount: 20 }).state;
+  cg = colorGame.applyAction(cg, 'p1', { type: 'ROLL_COLORS', _testDice: [0, 0, 1] }).state;
+  assert.equal(cg.players[0].chips, 140); // 2 red hits * 20 = +40!
+
+  // v1.1.0: Reaction Duel
+  let rd = reactionDuel.createInitialState([{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }]);
+  rd = reactionDuel.applyAction(rd, 'p1', { type: 'TAP' }).state;
+  assert.equal(rd.players[0].score, 1);
+  rd = reactionDuel.applyAction(rd, 'p2', { type: 'TAP' }).state; // false start while 'wait'
+  assert.equal(rd.players[0].score, 2);
+
+  // v1.1.0: Tong-its private hands + valid meld + discard
+  let ti = tongits.createInitialState([{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }, { id: 'p3', name: 'C' }]);
+  const tiView = tongits.sanitizeStateForPlayer(ti, 'p1');
+  assert.equal(tiView.hands, undefined);
+  assert.equal(tiView.myHand.length, 13);
+  assert.equal(tongits.isValidMeld([{ rank: 3, suit: 0 }, { rank: 3, suit: 1 }, { rank: 3, suit: 2 }]), true);
+  assert.equal(tongits.isValidMeld([{ rank: 2, suit: 1 }, { rank: 3, suit: 1 }, { rank: 4, suit: 1 }]), true);
+  const firstCardId = ti.hands.p1[0].id;
+  ti = tongits.applyAction(ti, 'p1', { type: 'DISCARD', cardId: firstCardId }).state;
+  assert.equal(ti.currentTurnIndex, 1);
+  assert.equal(ti.turnPhase, 'draw');
 });

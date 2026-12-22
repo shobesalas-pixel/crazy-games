@@ -23,7 +23,7 @@ export function renderSungka(container, ctx) {
     const ok = legal.has(idx);
     const isLast = gameState.lastPit === idx;
     return `
-      <button type="button" class="sungka-pit ${ok ? 'playable' : ''} ${isLast ? 'last' : ''}" data-pit="${idx}" ${ok ? '' : 'disabled'} title="Pit ${label}: ${count} shells">
+      <button type="button" class="sungka-pit ${ok ? 'playable' : ''} ${isLast ? 'last anim-bounce-in' : ''}" data-pit="${idx}" ${ok ? '' : 'disabled'} title="Pit ${label}: ${count} shells">
         <span class="sungka-count">${count}</span>
         <span class="sungka-shells">${'●'.repeat(Math.min(count, 10))}${count > 10 ? '+' : ''}</span>
       </button>
@@ -48,7 +48,7 @@ export function renderSungka(container, ctx) {
         ${p1.name}${p1.isBot ? ' 🤖' : ''} (Top)
       </div>
       <div class="sungka-board">
-        <div class="sungka-head" style="border-color:${p1.color};">
+        <div class="sungka-head ${gameState.lastPit === P1_HEAD ? 'anim-bounce-in' : ''}" style="border-color:${p1.color};">
           <div class="sungka-head-lbl">Ulo</div>
           <div class="sungka-head-val">${gameState.slots[P1_HEAD]}</div>
         </div>
@@ -58,7 +58,7 @@ export function renderSungka(container, ctx) {
           <div class="sungka-row">${bottomPits.map((i, k) => renderPit(i, k + 1)).join('')}</div>
         </div>
 
-        <div class="sungka-head" style="border-color:${p0.color};">
+        <div class="sungka-head ${gameState.lastPit === P0_HEAD ? 'anim-bounce-in' : ''}" style="border-color:${p0.color};">
           <div class="sungka-head-lbl">Ulo</div>
           <div class="sungka-head-val">${gameState.slots[P0_HEAD]}</div>
         </div>

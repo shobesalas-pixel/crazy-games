@@ -356,9 +356,14 @@ export class LocalPassPlayTransport extends BaseTransport {
       this.room.gameId === 'emoji_quiz' ||
       this.room.gameId === 'dots_boxes' ||
       this.room.gameId === 'sos' ||
-      this.room.gameId === 'reversi'
+      this.room.gameId === 'reversi' ||
+      this.room.gameId === 'pinoy_henyo' ||
+      this.room.gameId === 'color_game' ||
+      this.room.gameId === 'reaction_duel'
     ) {
       activeId = gs.players[gs.turnIndex]?.id;
+    } else if (this.room.gameId === 'tongits') {
+      activeId = gs.players[gs.currentTurnIndex]?.id;
     }
     return this.room.players.find((p) => p.id === activeId) || null;
   }

@@ -99,7 +99,7 @@ export function renderRetroArcade(container, { scanData, onRescan, onBack }) {
         </div>
       </div>
       <div style="font-size:11.5px;color:var(--muted);margin-top:8px;">
-        All 19 built-in board, card &amp; party games run directly inside Crazy Games — no companion app required!
+        All 23 built-in board, card &amp; party games run directly inside Crazy Games — no companion app required!
       </div>
     </div>
   `;

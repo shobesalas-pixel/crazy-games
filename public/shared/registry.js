@@ -1,5 +1,5 @@
 /**
- * Crazy Games — All-in-one Game Registry (19 Playable Games!) with engine auto-detection metadata.
+ * Crazy Games — All-in-one Game Registry (23 Playable Games!) with engine auto-detection metadata.
  */
 
 import * as snakeLadder from './games/snake_ladder.js';
@@ -18,6 +18,10 @@ import * as emojiQuiz from './games/emoji_quiz.js';
 import * as dotsBoxes from './games/dots_boxes.js';
 import * as sos from './games/sos.js';
 import * as reversi from './games/reversi.js';
+import * as pinoyHenyo from './games/pinoy_henyo.js';
+import * as colorGame from './games/color_game.js';
+import * as reactionDuel from './games/reaction_duel.js';
+import * as tongits from './games/tongits.js';
 import * as pusoyDos from './games/pusoy_dos.js';
 import * as crazy8s from './games/crazy8s.js';
 import * as tictactoe from './games/tictactoe.js';
@@ -124,6 +128,26 @@ export const GAMES = {
     id: 'reversi', name: 'Reversi', tagalogHint: 'Othello Flip', icon: '⚫', accent: '#14b8a6',
     engineType: '2d-board', minPlayers: 2, maxPlayers: 2, status: 'playable', engine: reversi,
     description: 'Flank your opponent discs to flip them your color! Animated flips & corner strategy!',
+  },
+  pinoy_henyo: {
+    id: 'pinoy_henyo', name: 'Pinoy Henyo', tagalogHint: 'Charades / Oo-Hindi', icon: '🤔', accent: '#f97316',
+    engineType: 'party-game', minPlayers: 2, maxPlayers: 6, status: 'playable', engine: pinoyHenyo,
+    description: 'Classic Pinoy guessing party game! 90s timer with OO / HINDI / PWEDE clue buttons!',
+  },
+  color_game: {
+    id: 'color_game', name: 'Color Game', tagalogHint: 'Perya Fiesta Dice', icon: '🎨', accent: '#e11d48',
+    engineType: 'party-game', minPlayers: 2, maxPlayers: 6, status: 'playable', engine: colorGame,
+    description: 'Iconic Pinoy perya 3-dice color betting game with free virtual chips & spin animations!',
+  },
+  reaction_duel: {
+    id: 'reaction_duel', name: 'Reaction Duel', tagalogHint: 'Tap Race Reflex', icon: '⚡', accent: '#eab308',
+    engineType: 'party-game', minPlayers: 2, maxPlayers: 2, status: 'playable', engine: reactionDuel,
+    description: 'Real-time reflex duel! Wait for GREEN and tap first — Best of 3 wins!',
+  },
+  tongits: {
+    id: 'tongits', name: 'Tong-its', tagalogHint: 'Pinoy Rummy', icon: '🂡', accent: '#a855f7',
+    engineType: 'card-table', minPlayers: 2, maxPlayers: 3, status: 'playable', engine: tongits,
+    description: 'Classic Pinoy rummy! Draw, meld 3+ sets/runs, discard lowest deadwood & shout TONG-ITS!',
   },
   dice_3d: {
     id: 'dice_3d', name: '3D Dice Arena', tagalogHint: 'Optional 3D slot', icon: '🧊', accent: '#ec4899',

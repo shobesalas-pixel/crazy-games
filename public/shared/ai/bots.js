@@ -96,6 +96,23 @@ export function chooseBotAction(gameId, state, botPlayerId, level = 'normal') {
     case 'reversi':
       return chooseReversi(state, level);
 
+    case 'pinoy_henyo':
+      return { type: 'CLUE', label: ['OO', 'HINDI', 'PWEDE'][Math.floor(Math.random() * 3)] };
+
+    case 'color_game':
+      return { type: 'ROLL_COLORS' };
+
+    case 'reaction_duel':
+      return state.signal === 'go' ? { type: 'TAP' } : null;
+
+    case 'tongits': {
+      const hand = state.hands?.[botPlayerId] || [];
+      if (state.turnPhase === 'draw') return { type: 'DRAW_DECK' };
+      if (!hand.length) return { type: 'CALL_DRAW' };
+      const highest = hand.slice().sort((a, b) => b.rank - a.rank)[0];
+      return { type: 'DISCARD', cardId: highest.id };
+    }
+
     case 'battleship':
       return chooseBattleship(state, botPlayerId);
 

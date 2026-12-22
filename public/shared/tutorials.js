@@ -349,6 +349,66 @@ export const GAME_TUTORIALS = {
     demoKind: 'dama',
     videoUrl: '',
   },
+  pinoy_henyo: {
+    title: 'Pinoy Henyo',
+    stepsTag: [
+      'Magtanong ng yes/no questions bago maubos ang 90 seconds.',
+      'Pindutin ng teammate ang OO / HINDI / PWEDE. I-tap ang Got It! pag nahulaan!',
+    ],
+    stepsEn: [
+      'Ask yes/no questions before the 90-second timer runs out.',
+      'Teammates tap OO / HINDI / PWEDE. Tap Got It! once guessed!',
+    ],
+    tipTag: 'Simulan agad sa malawak na tanong: Tao? Lugar? Pagkain? Bagay?',
+    tipEn: 'Narrow broad categories first: Person? Place? Food? Object?',
+    demoKind: 'tictactoe',
+    videoUrl: '',
+  },
+  color_game: {
+    title: 'Perya Color Game',
+    stepsTag: [
+      'Pumili ng maswerteng kulay (Red, Blue, Green, Yellow, Pink, White) gamit ang free chips.',
+      'I-roll ang 3 dice! Bawat match ng kulay mo = dagdag panalo!',
+    ],
+    stepsEn: [
+      'Pick your lucky color using 100% free virtual chips.',
+      'Roll 3 dice — every matching die pays out!',
+    ],
+    tipTag: 'Highest chip stack after 6 rounds wins the fiesta crown!',
+    tipEn: 'Highest chip stack after 6 rounds wins the fiesta crown!',
+    demoKind: 'snake_ladder',
+    videoUrl: '',
+  },
+  reaction_duel: {
+    title: 'Reaction Duel',
+    stepsTag: [
+      'Hintayin mag-GREEN ang giant button — tap pinakamabilis!',
+      'Kapag pumindot ka nang maaga (WAIT), puntos ito ng kalaban!',
+    ],
+    stepsEn: [
+      'Wait for the big pad to turn GREEN — tap fastest!',
+      'Tapping early awards a false-start point to your opponent!',
+    ],
+    tipTag: 'Unang maka-3 points ang panalo!',
+    tipEn: 'First player to 3 points wins the duel!',
+    demoKind: 'connect4',
+    videoUrl: '',
+  },
+  tongits: {
+    title: 'Tong-its',
+    stepsTag: [
+      'Bunot sa deck o discard pile, bumuo ng 3+ cards (Set o Run) at magtapon ng 1 card.',
+      'Unang maubusan ng baraha (Tong-its!) o pinakamababa ang deadwood sa Draw ang panalo!',
+    ],
+    stepsEn: [
+      'Draw from deck or discard, drop valid 3+ card sets/runs, and discard 1 card per turn.',
+      'Empty your hand (Tong-its!) or hold the lowest deadwood on Draw showdown to win!',
+    ],
+    tipTag: 'Itapon muna ang matataas na card (J/Q/K = 10 pts) kung wala pang ka-meld.',
+    tipEn: 'Discard high unmatched face cards (10 pts) early to protect deadwood.',
+    demoKind: 'pusoy_dos',
+    videoUrl: '',
+  },
 };
 
 export function renderMiniDemoHtml(kind) {
