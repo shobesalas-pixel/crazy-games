@@ -16,7 +16,7 @@ import { acceptWebSocket } from './ws.js';
 import { MSG, generateRoomCode, sanitizeName } from '../public/shared/protocol.js';
 import { getGame, getGameList } from '../public/shared/registry.js';
 import { PLAYER_COLORS } from '../public/shared/games/snake_ladder.js';
-import { scanRetroFolder, ensureRetroDir, getDesktopRetroDir, detectConsole, findDesktopPPSSPP } from './retro_scanner.js';
+import { scanRetroFolder, ensureRetroDir, getDesktopRetroDir, detectConsole, findDesktopPPSSPP, findDesktopPpssppIni, configureDesktopPpsspp } from './retro_scanner.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -577,14 +577,62 @@ export function createHubServer() {
 
     if (pathname === '/api/retro/ppsspp-status') {
       const exe = findDesktopPPSSPP();
+      const iniPath = findDesktopPpssppIni();
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(
         JSON.stringify({
           installed: Boolean(exe),
           path: exe || null,
+          iniFound: Boolean(iniPath),
+          iniPath: iniPath || null,
           downloadUrl: 'https://www.ppsspp.org/download/',
         })
       );
+      return;
+    }
+
+    if (pathname === '/api/retro/configure-ppsspp' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; if (body.length > 4096) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const parsed = JSON.parse(body || '{}');
+          const result = configureDesktopPpsspp({ hostIp: parsed.hostIp, isHost: Boolean(parsed.isHost) });
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(result));
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Invalid configure request.' }));
+        }
+      });
+      return;
+    }
+
+    if (pathname === '/api/retro/open-ppsspp' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; if (body.length > 4096) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const parsed = JSON.parse(body || '{}');
+          let cfg = { configured: false };
+          if (parsed.autoConfigure !== false && parsed.hostIp) {
+            cfg = configureDesktopPpsspp({ hostIp: parsed.hostIp, isHost: Boolean(parsed.isHost) });
+          }
+          const exe = findDesktopPPSSPP();
+          if (!exe) {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, installed: false, configured: Boolean(cfg.configured), configPath: cfg.path || null, message: 'PPSSPP is not installed on this PC yet.' }));
+            return;
+          }
+          const child = spawn(exe, [], { detached: true, stdio: 'ignore' });
+          child.unref();
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, installed: true, configured: Boolean(cfg.configured), configPath: cfg.path || null }));
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Invalid open request.' }));
+        }
+      });
       return;
     }
 
@@ -618,10 +666,14 @@ export function createHubServer() {
             );
             return;
           }
+          let cfg = { configured: false };
+          if (parsed.hostIp) {
+            cfg = configureDesktopPpsspp({ hostIp: parsed.hostIp, isHost: Boolean(parsed.isHost) });
+          }
           const child = spawn(exe, [target], { detached: true, stdio: 'ignore' });
           child.unref();
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: true, installed: true, fileName }));
+          res.end(JSON.stringify({ ok: true, installed: true, fileName, configured: Boolean(cfg.configured), configPath: cfg.path || null }));
         } catch {
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'Invalid launch request.' }));

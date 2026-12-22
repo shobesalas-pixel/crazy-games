@@ -109,6 +109,106 @@ export function findDesktopPPSSPP() {
   return null;
 }
 
+export function findDesktopPpssppIni() {
+  const exe = findDesktopPPSSPP();
+  const retroDir = getDesktopRetroDir();
+  const candidates = [];
+  if (exe) {
+    const exeDir = path.dirname(exe);
+    candidates.push(path.join(exeDir, 'memstick', 'PSP', 'SYSTEM', 'ppsspp.ini'));
+    candidates.push(path.join(exeDir, 'PSP', 'SYSTEM', 'ppsspp.ini'));
+  }
+  candidates.push(path.join(os.homedir(), 'Documents', 'PPSSPP', 'PSP', 'SYSTEM', 'ppsspp.ini'));
+  if (process.env.APPDATA) {
+    candidates.push(path.join(process.env.APPDATA, 'PPSSPP', 'PSP', 'SYSTEM', 'ppsspp.ini'));
+  }
+  candidates.push(path.join(retroDir, 'PSP', 'SYSTEM', 'ppsspp.ini'));
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) return p;
+    } catch {}
+  }
+  return null;
+}
+
+function randomLocalMac() {
+  const b = (n) => n.toString(16).padStart(2, '0');
+  const bytes = [0x02];
+  for (let i = 0; i < 5; i++) bytes.push(Math.floor(Math.random() * 256));
+  return bytes.map(b).join(':');
+}
+
+export function patchPpssppIniText(rawText, { hostIp, isHost = false }) {
+  const eol = rawText.includes('\r\n') ? '\r\n' : '\n';
+  const lines = rawText.split(/\r?\n/);
+  const wanted = {
+    enablewlan: ['EnableWlan', 'True'],
+    enableadhocserver: ['EnableAdhocServer', isHost ? 'True' : 'False'],
+    proadhocserver: ['proAdhocServer', String(hostIp || '').trim()],
+  };
+  const seen = new Set();
+  const defaultMacs = new Set(['', '00:00:00:00:00:00', '01:02:03:04:05:06', '9a:b2:c3:d4:e5:f6']);
+  let inNetwork = false;
+  let networkFound = false;
+  let macUpdated = false;
+  let insertIdx = -1;
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (/^\[.+\]$/.test(trimmed)) {
+      if (inNetwork) insertIdx = i;
+      inNetwork = trimmed.toLowerCase() === '[network]';
+      if (inNetwork) networkFound = true;
+      continue;
+    }
+    if (!inNetwork) continue;
+    const eq = lines[i].indexOf('=');
+    if (eq < 0) continue;
+    const key = lines[i].slice(0, eq).trim().toLowerCase();
+    const val = lines[i].slice(eq + 1).trim();
+    if (wanted[key]) {
+      lines[i] = `${wanted[key][0]} = ${wanted[key][1]}`;
+      seen.add(key);
+    } else if (key === 'macaddress') {
+      macUpdated = true;
+      if (defaultMacs.has(val.toLowerCase())) {
+        lines[i] = `MacAddress = ${randomLocalMac()}`;
+      }
+    }
+  }
+
+  const missingLines = [];
+  for (const [lower, [canon, value]] of Object.entries(wanted)) {
+    if (!seen.has(lower)) missingLines.push(`${canon} = ${value}`);
+  }
+  if (!macUpdated) missingLines.push(`MacAddress = ${randomLocalMac()}`);
+
+  if (!networkFound) {
+    if (lines.length > 0 && lines[lines.length - 1].trim() !== '') lines.push('');
+    lines.push('[Network]', ...missingLines);
+  } else if (missingLines.length > 0) {
+    if (insertIdx >= 0) lines.splice(insertIdx, 0, ...missingLines);
+    else lines.push(...missingLines);
+  }
+
+  return lines.join(eol);
+}
+
+export function configureDesktopPpsspp({ hostIp, isHost = false }) {
+  const cleanIp = String(hostIp || '').trim();
+  if (!cleanIp) return { ok: false, configured: false, reason: 'missing_ip' };
+  const iniPath = findDesktopPpssppIni();
+  if (!iniPath) return { ok: true, configured: false, reason: 'ini_not_found' };
+  try {
+    const raw = fs.readFileSync(iniPath, 'utf8');
+    const updated = patchPpssppIniText(raw, { hostIp: cleanIp, isHost: Boolean(isHost) });
+    fs.writeFileSync(iniPath, updated, 'utf8');
+    return { ok: true, configured: true, path: iniPath, hostIp: cleanIp, isHost: Boolean(isHost) };
+  } catch (err) {
+    return { ok: false, configured: false, error: err.message };
+  }
+}
+
 export function scanRetroFolder(customDir = null) {
   const dir = customDir || getDesktopRetroDir();
   ensureRetroDir(dir);

@@ -374,9 +374,227 @@ public class LocalTransportPlugin extends Plugin {
         }
     }
 
+    private java.io.File findAccessiblePpssppIni() {
+        java.io.File ext = android.os.Environment.getExternalStorageDirectory();
+        java.io.File dl = android.os.Environment.getExternalStoragePublicDirectory(
+            android.os.Environment.DIRECTORY_DOWNLOADS
+        );
+        java.io.File docs = android.os.Environment.getExternalStoragePublicDirectory(
+            android.os.Environment.DIRECTORY_DOCUMENTS
+        );
+        java.io.File[] candidates = new java.io.File[] {
+            new java.io.File(ext, "PSP/SYSTEM/ppsspp.ini"),
+            new java.io.File(dl, "PSP/SYSTEM/ppsspp.ini"),
+            new java.io.File(dl, "retro games/PSP/SYSTEM/ppsspp.ini"),
+            new java.io.File(docs, "PSP/SYSTEM/ppsspp.ini"),
+        };
+        for (java.io.File f : candidates) {
+            if (f.exists() && f.isFile() && f.canRead() && f.canWrite()) {
+                return f;
+            }
+        }
+        return null;
+    }
+
+    private String generateUniqueLocalMac() {
+        java.util.Random rnd = new java.util.Random();
+        return String.format(java.util.Locale.US, "02:%02x:%02x:%02x:%02x:%02x",
+            rnd.nextInt(256), rnd.nextInt(256), rnd.nextInt(256), rnd.nextInt(256), rnd.nextInt(256));
+    }
+
+    private boolean applyPpssppAdHocConfig(java.io.File iniFile, String hostIp, boolean isHost) {
+        try {
+            byte[] rawBytes;
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(iniFile);
+                 java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = fis.read(buf)) != -1) bos.write(buf, 0, n);
+                rawBytes = bos.toByteArray();
+            }
+            String raw = new String(rawBytes, StandardCharsets.UTF_8);
+            String eol = raw.contains("\r\n") ? "\r\n" : "\n";
+            String[] split = raw.split("\\r?\\n", -1);
+            List<String> lines = new ArrayList<>();
+            Collections.addAll(lines, split);
+
+            boolean inNetwork = false;
+            boolean networkFound = false;
+            boolean hasWlan = false;
+            boolean hasServer = false;
+            boolean hasIp = false;
+            boolean hasMac = false;
+            int insertIdx = -1;
+            Set<String> defaultMacs = new HashSet<>();
+            Collections.addAll(defaultMacs, "", "00:00:00:00:00:00", "01:02:03:04:05:06", "9a:b2:c3:d4:e5:f6");
+
+            for (int i = 0; i < lines.size(); i++) {
+                String line = lines.get(i);
+                String trimmed = line.trim();
+                if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                    if (inNetwork) insertIdx = i;
+                    inNetwork = trimmed.equalsIgnoreCase("[Network]");
+                    if (inNetwork) networkFound = true;
+                    continue;
+                }
+                if (!inNetwork) continue;
+                int eq = line.indexOf('=');
+                if (eq < 0) continue;
+                String key = line.substring(0, eq).trim().toLowerCase(java.util.Locale.US);
+                String val = line.substring(eq + 1).trim();
+                if ("enablewlan".equals(key)) {
+                    lines.set(i, "EnableWlan = True");
+                    hasWlan = true;
+                } else if ("enableadhocserver".equals(key)) {
+                    lines.set(i, "EnableAdhocServer = " + (isHost ? "True" : "False"));
+                    hasServer = true;
+                } else if ("proadhocserver".equals(key)) {
+                    lines.set(i, "proAdhocServer = " + hostIp);
+                    hasIp = true;
+                } else if ("macaddress".equals(key)) {
+                    hasMac = true;
+                    if (defaultMacs.contains(val.toLowerCase(java.util.Locale.US))) {
+                        lines.set(i, "MacAddress = " + generateUniqueLocalMac());
+                    }
+                }
+            }
+
+            List<String> missing = new ArrayList<>();
+            if (!hasWlan) missing.add("EnableWlan = True");
+            if (!hasServer) missing.add("EnableAdhocServer = " + (isHost ? "True" : "False"));
+            if (!hasIp) missing.add("proAdhocServer = " + hostIp);
+            if (!hasMac) missing.add("MacAddress = " + generateUniqueLocalMac());
+
+            if (!networkFound) {
+                if (!lines.isEmpty() && !lines.get(lines.size() - 1).trim().isEmpty()) {
+                    lines.add("");
+                }
+                lines.add("[Network]");
+                lines.addAll(missing);
+            } else if (!missing.isEmpty()) {
+                if (insertIdx >= 0) {
+                    lines.addAll(insertIdx, missing);
+                } else {
+                    lines.addAll(missing);
+                }
+            }
+
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < lines.size(); i++) {
+                if (i > 0) sb.append(eol);
+                sb.append(lines.get(i));
+            }
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(iniFile)) {
+                fos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private String findPpssppPackage() {
+        android.content.pm.PackageManager pm = getContext().getPackageManager();
+        String[] pkgs = new String[] { "org.ppsspp.ppsspp", "org.ppsspp.ppssppgold" };
+        for (String p : pkgs) {
+            if (pm.getLaunchIntentForPackage(p) != null) return p;
+        }
+        return null;
+    }
+
+    @PluginMethod
+    public void configurePpsspp(PluginCall call) {
+        String hostIp = call.getString("hostIp", "");
+        boolean isHost = call.getBoolean("isHost", false);
+        String cleanIp = hostIp != null ? hostIp.trim() : "";
+        boolean needsStorage = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+            && !android.os.Environment.isExternalStorageManager();
+        JSObject res = new JSObject();
+        if (cleanIp.isEmpty()) {
+            res.put("ok", false);
+            res.put("configured", false);
+            res.put("reason", "missing_ip");
+            call.resolve(res);
+            return;
+        }
+        java.io.File iniFile = findAccessiblePpssppIni();
+        if (iniFile == null) {
+            res.put("ok", true);
+            res.put("configured", false);
+            res.put("needsStoragePermission", needsStorage);
+            res.put("reason", needsStorage ? "needs_storage_permission" : "default_scoped_folder");
+            call.resolve(res);
+            return;
+        }
+        boolean ok = applyPpssppAdHocConfig(iniFile, cleanIp, isHost);
+        res.put("ok", ok);
+        res.put("configured", ok);
+        res.put("path", iniFile.getAbsolutePath());
+        res.put("hostIp", cleanIp);
+        res.put("isHost", isHost);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openPpsspp(PluginCall call) {
+        String hostIp = call.getString("hostIp", "");
+        boolean isHost = call.getBoolean("isHost", false);
+        boolean autoConfigure = call.getBoolean("autoConfigure", true);
+        String cleanIp = hostIp != null ? hostIp.trim() : "";
+
+        boolean configured = false;
+        String configPath = "";
+        if (autoConfigure && !cleanIp.isEmpty()) {
+            java.io.File iniFile = findAccessiblePpssppIni();
+            if (iniFile != null && applyPpssppAdHocConfig(iniFile, cleanIp, isHost)) {
+                configured = true;
+                configPath = iniFile.getAbsolutePath();
+            }
+        }
+
+        String targetPkg = findPpssppPackage();
+        if (targetPkg == null) {
+            try {
+                android.content.Intent store = new android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://play.google.com/store/apps/details?id=org.ppsspp.ppsspp")
+                );
+                store.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(store);
+            } catch (Exception ignored) {}
+            JSObject res = new JSObject();
+            res.put("ok", false);
+            res.put("installed", false);
+            res.put("configured", configured);
+            res.put("configPath", configPath);
+            res.put("message", "PPSSPP is not installed yet — opened Play Store.");
+            call.resolve(res);
+            return;
+        }
+
+        try {
+            android.content.Intent launch = getContext().getPackageManager().getLaunchIntentForPackage(targetPkg);
+            if (launch != null) {
+                launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(launch);
+            }
+            JSObject res = new JSObject();
+            res.put("ok", true);
+            res.put("installed", true);
+            res.put("package", targetPkg);
+            res.put("configured", configured);
+            res.put("configPath", configPath);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Could not open PPSSPP: " + e.getMessage(), e);
+        }
+    }
+
     @PluginMethod
     public void launchInPPSSPP(PluginCall call) {
         String rawName = call.getString("fileName", "");
+        String hostIp = call.getString("hostIp", "");
+        boolean isHost = call.getBoolean("isHost", false);
         if (rawName == null || rawName.isEmpty()) {
             call.reject("Missing ROM filename.");
             return;
@@ -391,16 +609,18 @@ public class LocalTransportPlugin extends Plugin {
             return;
         }
 
-        android.content.pm.PackageManager pm = getContext().getPackageManager();
-        String[] pkgs = new String[] { "org.ppsspp.ppsspp", "org.ppsspp.ppssppgold" };
-        String targetPkg = null;
-        for (String p : pkgs) {
-            if (pm.getLaunchIntentForPackage(p) != null) {
-                targetPkg = p;
-                break;
+        boolean configured = false;
+        String configPath = "";
+        String cleanIp = hostIp != null ? hostIp.trim() : "";
+        if (!cleanIp.isEmpty()) {
+            java.io.File iniFile = findAccessiblePpssppIni();
+            if (iniFile != null && applyPpssppAdHocConfig(iniFile, cleanIp, isHost)) {
+                configured = true;
+                configPath = iniFile.getAbsolutePath();
             }
         }
 
+        String targetPkg = findPpssppPackage();
         if (targetPkg == null) {
             try {
                 android.content.Intent store = new android.content.Intent(
@@ -414,6 +634,8 @@ public class LocalTransportPlugin extends Plugin {
             JSObject res = new JSObject();
             res.put("ok", false);
             res.put("installed", false);
+            res.put("configured", configured);
+            res.put("configPath", configPath);
             res.put("message", "PPSSPP is not installed yet — opened Play Store.");
             call.resolve(res);
             return;
@@ -434,6 +656,8 @@ public class LocalTransportPlugin extends Plugin {
             res.put("ok", true);
             res.put("installed", true);
             res.put("package", targetPkg);
+            res.put("configured", configured);
+            res.put("configPath", configPath);
             call.resolve(res);
         } catch (Exception e) {
             call.reject("Could not launch PPSSPP: " + e.getMessage(), e);
@@ -442,18 +666,13 @@ public class LocalTransportPlugin extends Plugin {
 
     @PluginMethod
     public void getPpssppStatus(PluginCall call) {
-        android.content.pm.PackageManager pm = getContext().getPackageManager();
-        String[] pkgs = new String[] { "org.ppsspp.ppsspp", "org.ppsspp.ppssppgold" };
-        String found = null;
-        for (String p : pkgs) {
-            if (pm.getLaunchIntentForPackage(p) != null) {
-                found = p;
-                break;
-            }
-        }
+        String found = findPpssppPackage();
+        java.io.File iniFile = findAccessiblePpssppIni();
         JSObject res = new JSObject();
         res.put("installed", found != null);
         res.put("package", found != null ? found : "");
+        res.put("iniFound", iniFile != null);
+        res.put("iniPath", iniFile != null ? iniFile.getAbsolutePath() : "");
         call.resolve(res);
     }
 

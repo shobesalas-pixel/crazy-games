@@ -2192,7 +2192,10 @@ function renderLobby() {
                   </div>
                   <span class="lan-url" style="font-size:17px;">${escapeHtml(entry.ip)}</span>
                 </div>
-                <button type="button" class="btn btn-sm btn-primary" data-copy-adhoc-ip="${escapeAttr(entry.ip)}">📋 Copy IP</button>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-sm btn-ghost" data-copy-adhoc-ip="${escapeAttr(entry.ip)}">📋 Copy IP</button>
+                  <button type="button" class="btn btn-sm btn-primary" data-set-open-ppsspp="${escapeAttr(entry.ip)}">⚡ Set &amp; Open PPSSPP</button>
+                </div>
               </div>
             `;
           }).join('')}
@@ -2319,6 +2322,46 @@ function renderLobby() {
         copyText(ip, `Ad-Hoc IP copied: ${ip}`);
       });
     });
+    mainView.querySelectorAll('[data-set-open-ppsspp]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const ip = btn.dataset.setOpenPpsspp;
+        playClick();
+        copyText(ip, `IP copied: ${ip}`);
+        const native = typeof window !== 'undefined' ? window.Capacitor?.Plugins?.LocalTransport : null;
+        if (native?.openPpsspp) {
+          try {
+            const res = await native.openPpsspp({ hostIp: ip, isHost, autoConfigure: true });
+            if (res.ok && res.configured) {
+              showToast(`✅ PPSSPP auto-configured (${ip}) & opening!`, 'ok');
+            } else if (res.ok) {
+              showToast(`📋 IP copied (${ip})! Paste in PPSSPP → Settings → Networking.`, 'ok');
+            } else {
+              showToast(res.message || 'Install PPSSPP first.', 'error');
+            }
+          } catch (err) {
+            showToast(err.message || 'Could not open PPSSPP.', 'error');
+          }
+          return;
+        }
+        try {
+          const res = await fetch('/api/retro/open-ppsspp', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hostIp: ip, isHost, autoConfigure: true }),
+          });
+          const data = await res.json();
+          if (data.ok && data.configured) {
+            showToast(`✅ PPSSPP auto-configured (${ip}) & launched!`, 'ok');
+          } else if (data.ok) {
+            showToast(`📋 IP copied (${ip})! Paste in PPSSPP → Settings → Networking.`, 'ok');
+          } else {
+            showToast(data.message || 'PPSSPP not installed yet.', 'error');
+          }
+        } catch (err) {
+          showToast(err.message || 'Could not open PPSSPP.', 'error');
+        }
+      });
+    });
     const ppssppMount = mainView.querySelector('#lobbyPpssppStatus');
     const nativeCap = typeof window !== 'undefined' ? window.Capacitor?.Plugins?.LocalTransport : null;
     const statusPromise = nativeCap?.getPpssppStatus
@@ -2328,14 +2371,24 @@ function renderLobby() {
       .then((st) => {
         if (!ppssppMount || state.room?.gameId !== 'retro_ppsspp') return;
         const ok = Boolean(st?.installed);
+        const iniOk = Boolean(st?.iniFound);
         ppssppMount.innerHTML = `
-          <div class="lb-row" style="border:1px solid ${ok ? 'rgba(16,185,129,0.45)' : 'var(--accent-border)'};">
-            <span><strong>Companion App:</strong> PPSSPP ${ok ? '<span class="badge badge-live">✅ Installed</span>' : '<span class="badge badge-bridge">Install Required</span>'}</span>
+          <div class="lb-row" style="border:1px solid ${ok ? 'rgba(16,185,129,0.45)' : 'var(--accent-border)'};flex-wrap:wrap;gap:6px;">
+            <span>
+              <strong>Companion App:</strong> PPSSPP
+              ${ok ? '<span class="badge badge-live">✅ Installed</span>' : '<span class="badge badge-bridge">Install Required</span>'}
+              ${iniOk ? '<span class="badge badge-sky">⚡ Auto-Config Ready</span>' : '<span class="badge badge-muted">📋 1-Tap Copy Helper</span>'}
+            </span>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               <a href="https://play.google.com/store/apps/details?id=org.ppsspp.ppsspp" target="_blank" rel="noopener" class="btn btn-sm btn-primary">Android</a>
               <a href="https://www.ppsspp.org/download/" target="_blank" rel="noopener" class="btn btn-sm btn-sky">PC / iOS</a>
             </div>
           </div>
+          ${ok && !iniOk ? `
+            <div style="font-size:11.5px;color:var(--muted);margin-top:6px;">
+              💡 Tip: Para automatic pati sa Android, ilagay ang PPSSPP Memory Stick sa <code>/sdcard/PSP/</code>. Kung default folder, gamitin lang ang <strong>⚡ Set &amp; Open PPSSPP</strong> (auto-copy IP, 1 paste na lang!).
+            </div>
+          ` : ''}
         `;
       })
       .catch(() => {
@@ -2387,8 +2440,9 @@ function renderLobby() {
           const native = typeof window !== 'undefined' ? window.Capacitor?.Plugins?.LocalTransport : null;
           if (native?.launchInPPSSPP) {
             try {
-              const res = await native.launchInPPSSPP({ fileName: fn });
-              showToast(res.ok ? `Launched ${fn}!` : res.message || 'Install PPSSPP first.', res.ok ? 'ok' : 'error');
+              const res = await native.launchInPPSSPP({ fileName: fn, hostIp, isHost });
+              const cfgNote = res.configured ? ' (auto-configured!)' : '';
+              showToast(res.ok ? `Launched ${fn}${cfgNote}!` : res.message || 'Install PPSSPP first.', res.ok ? 'ok' : 'error');
             } catch (err) { showToast(err.message, 'error'); }
             return;
           }
@@ -2396,10 +2450,11 @@ function renderLobby() {
             const res = await fetch('/api/retro/launch-ppsspp', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ fileName: fn }),
+              body: JSON.stringify({ fileName: fn, hostIp, isHost }),
             });
             const data = await res.json();
-            showToast(data.ok ? `✅ Launched ${fn} in PPSSPP!` : data.message || data.error || 'Could not launch.', data.ok ? 'ok' : 'error');
+            const cfgNote = data.configured ? ' (auto-configured!)' : '';
+            showToast(data.ok ? `✅ Launched ${fn} in PPSSPP${cfgNote}!` : data.message || data.error || 'Could not launch.', data.ok ? 'ok' : 'error');
           } catch (err) { showToast(err.message, 'error'); }
         });
       });
