@@ -52,25 +52,70 @@ public class EmbeddedHttpHostServer {
         this.listener = listener;
     }
 
-    public String getLocalIpAddress() {
-        String best = null;
+    public static List<String[]> collectLocalIpEntries() {
+        List<String[]> hotspot = new ArrayList<>();
+        List<String[]> wifi = new ArrayList<>();
+        List<String[]> other = new ArrayList<>();
         try {
             for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
                 if (!nif.isUp() || nif.isLoopback()) continue;
                 String name = nif.getName() != null ? nif.getName().toLowerCase() : "";
+                if (name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("tun")
+                        || name.startsWith("tap") || name.startsWith("ppp") || name.startsWith("dummy")
+                        || name.contains("v4-rmnet")) {
+                    continue;
+                }
                 for (InetAddress addr : Collections.list(nif.getInetAddresses())) {
-                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress()) {
-                        String ip = addr.getHostAddress();
-                        if (ip == null) continue;
-                        if (ip.startsWith("192.168.43.") || name.contains("ap") || name.contains("wlan")) {
-                            return ip; // Prefer Hotspot / Wi-Fi interface!
-                        }
-                        if (best == null) best = ip;
+                    if (!(addr instanceof Inet4Address) || addr.isLoopbackAddress()) continue;
+                    String ip = addr.getHostAddress();
+                    if (ip == null || ip.isEmpty()) continue;
+                    boolean isHotspot = name.startsWith("ap") || name.contains("swlan") || name.contains("softap")
+                            || name.contains("wlan1") || name.contains("tether")
+                            || ip.startsWith("192.168.43.") || ip.startsWith("192.168.49.");
+                    boolean isWifi = !isHotspot && name.contains("wlan");
+                    if (isHotspot) {
+                        hotspot.add(new String[]{ip, "Hotspot (" + name + ")", "hotspot"});
+                    } else if (isWifi) {
+                        wifi.add(new String[]{ip, "Wi-Fi (" + name + ")", "wifi"});
+                    } else {
+                        other.add(new String[]{ip, "LAN (" + name + ")", "lan"});
                     }
                 }
             }
         } catch (Exception ignored) {}
-        return best != null ? best : "127.0.0.1";
+        List<String[]> result = new ArrayList<>();
+        result.addAll(hotspot);
+        result.addAll(wifi);
+        result.addAll(other);
+        if (result.isEmpty()) {
+            result.add(new String[]{"127.0.0.1", "Local", "lan"});
+        }
+        return result;
+    }
+
+    public List<String[]> getLocalIpEntries() {
+        return collectLocalIpEntries();
+    }
+
+    public String getLocalIpAddress() {
+        List<String[]> entries = collectLocalIpEntries();
+        return entries.get(0)[0];
+    }
+
+    public static String buildLanUrlsJson(int port) {
+        List<String[]> entries = collectLocalIpEntries();
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < entries.size(); i++) {
+            String[] e = entries.get(i);
+            if (i > 0) sb.append(',');
+            sb.append("{\"ip\":").append(jsonQuote(e[0]))
+              .append(",\"url\":").append(jsonQuote("http://" + e[0] + ":" + port))
+              .append(",\"iface\":").append(jsonQuote(e[1]))
+              .append(",\"kind\":").append(jsonQuote(e[2]))
+              .append('}');
+        }
+        sb.append(']');
+        return sb.toString();
     }
 
     public synchronized String start() throws IOException {
@@ -171,9 +216,7 @@ public class EmbeddedHttpHostServer {
 
             // API Endpoints
             if ("/api/info".equals(path)) {
-                String ip = getLocalIpAddress();
-                String url = "http://" + ip + ":" + port;
-                String json = "{\"lanUrls\":[{\"ip\":\"" + ip + "\",\"url\":\"" + url + "\",\"iface\":\"Hotspot / Wi-Fi\"}]}";
+                String json = "{\"lanUrls\":" + buildLanUrlsJson(port) + "}";
                 sendJson(out, "200 OK", json);
                 return;
             }
@@ -266,7 +309,7 @@ public class EmbeddedHttpHostServer {
         return null;
     }
 
-    private String jsonQuote(String s) {
+    private static String jsonQuote(String s) {
         return org.json.JSONObject.quote(s);
     }
 

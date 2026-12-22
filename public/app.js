@@ -137,6 +137,7 @@ const state = {
   myId: null,
   room: null,
   lanInfo: null,
+  selectedLanIp: null,
   recordedMatchKey: null,
 };
 
@@ -459,12 +460,71 @@ function handleTransportEvent(msg) {
   }
 }
 
-async function fetchLanInfo() {
+function inferLanKind(entry) {
+  if (entry?.kind === 'hotspot' || entry?.kind === 'wifi' || entry?.kind === 'lan') return entry.kind;
+  const iface = String(entry?.iface || '').toLowerCase();
+  const ip = String(entry?.ip || '');
+  if (
+    iface.includes('hotspot') || iface.includes('softap') || iface.startsWith('ap')
+    || iface.includes('swlan') || iface.includes('wlan1') || iface.includes('tether')
+    || ip.startsWith('192.168.43.') || ip.startsWith('192.168.137.') || ip.startsWith('192.168.49.')
+  ) {
+    return 'hotspot';
+  }
+  if (iface.includes('wi-fi') || iface.includes('wifi') || iface.includes('wlan')) return 'wifi';
+  return 'lan';
+}
+
+function getLobbyLanEntries() {
+  const raw = Array.isArray(state.lanInfo?.lanUrls) ? state.lanInfo.lanUrls : [];
+  const seen = new Set();
+  const list = [];
+  for (const item of raw) {
+    const ip = String(item?.ip || '').trim();
+    if (!ip || seen.has(ip)) continue;
+    seen.add(ip);
+    const kind = inferLanKind(item);
+    list.push({
+      ip,
+      url: item.url || `${location.protocol}//${ip}${location.port ? `:${location.port}` : ''}`,
+      iface: item.iface || (kind === 'hotspot' ? 'Hotspot' : kind === 'wifi' ? 'Wi-Fi' : 'LAN'),
+      kind,
+    });
+  }
+  const rank = { hotspot: 0, wifi: 1, lan: 2 };
+  list.sort((a, b) => (rank[a.kind] ?? 2) - (rank[b.kind] ?? 2));
+  if (list.length === 0) {
+    const fallbackIp = location.hostname || '127.0.0.1';
+    list.push({ ip: fallbackIp, url: location.origin, iface: 'Local', kind: 'lan' });
+  }
+  return list;
+}
+
+function formatLanMeta(entry) {
+  if (entry.kind === 'hotspot') {
+    return { badge: '🔥 Hotspot', hint: 'Gamitin kung naka-Hotspot kayo' };
+  }
+  if (entry.kind === 'wifi') {
+    return { badge: '📶 Wi-Fi', hint: 'Gamitin kung same Wi-Fi router' };
+  }
+  return { badge: '🌐 LAN', hint: entry.iface || 'Local Network' };
+}
+
+async function fetchLanInfo(forceRender = false) {
   try {
+    const nativeCap = typeof window !== 'undefined' ? window.Capacitor?.Plugins?.LocalTransport : null;
+    if (nativeCap?.getLanInfo) {
+      const info = await nativeCap.getLanInfo({ port: 8088 });
+      if (info?.lanUrls) {
+        state.lanInfo = info;
+        if (forceRender || !state.room) render();
+        return;
+      }
+    }
     const res = await fetch('/api/info');
     if (res.ok) {
       state.lanInfo = await res.json();
-      if (!state.room) render();
+      if (forceRender || !state.room) render();
     }
   } catch {}
 }
@@ -1997,8 +2057,10 @@ function renderLobby() {
   const isHost = room.hostId === state.myId;
   const isLocal = room.transport === 'local_passplay';
   const playableGames = getPlayableGames();
-  const baseUrl = state.lanInfo?.lanUrls?.[0]?.url || location.origin;
-  const hostIp = state.lanInfo?.lanUrls?.[0]?.ip || location.hostname || '127.0.0.1';
+  const lanEntries = getLobbyLanEntries();
+  const activeLan = lanEntries.find((e) => e.ip === state.selectedLanIp) || lanEntries[0];
+  const baseUrl = activeLan?.url || location.origin;
+  const hostIp = activeLan?.ip || location.hostname || '127.0.0.1';
   const shareUrl = `${baseUrl}/?room=${room.code}`;
   const canStart = !isRetroLobby && isHost && room.players.length >= game.minPlayers;
 
@@ -2026,6 +2088,15 @@ function renderLobby() {
             <div style="font-weight:800;margin-bottom:4px;">📷 Scan QR to Join Instantly!</div>
             <div style="color:var(--muted);font-size:12px;margin-bottom:6px;">Open Camera on another Android or iPhone on the same Wi-Fi/Hotspot:</div>
             <div class="lan-url" style="margin-bottom:8px;">${shareUrl}</div>
+            ${lanEntries.length > 1 ? `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+                ${lanEntries.map((entry) => {
+                  const meta = formatLanMeta(entry);
+                  const active = entry.ip === hostIp;
+                  return `<button type="button" class="btn btn-sm ${active ? 'btn-primary' : 'btn-ghost'}" data-select-lan-ip="${escapeAttr(entry.ip)}">${meta.badge} · ${escapeHtml(entry.ip)}</button>`;
+                }).join('')}
+              </div>
+            ` : ''}
             <button id="copyInviteBtn" class="btn btn-sm btn-primary">Copy Invite Link</button>
           </div>
         </div>
@@ -2093,23 +2164,40 @@ function renderLobby() {
       <section class="card" style="border-color:var(--accent-border);">
         <div class="section-title">
           <span>🕹 PPSSPP Ad-Hoc Multiplayer Matchmaker</span>
-          <span class="badge badge-sky">WLAN Co-op</span>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="badge badge-sky">WLAN Co-op</span>
+            <button type="button" id="refreshAdHocIpsBtn" class="btn btn-sm btn-ghost">↻ Refresh IPs</button>
+          </div>
         </div>
 
-        <div class="lan-banner" style="margin-top:0;margin-bottom:10px;">
-          <div>
-            <span style="color:var(--muted);font-size:12px;">Host PRO Ad-Hoc Server IP (ilagay sa parehong PPSSPP):</span><br/>
-            <span class="lan-url" style="font-size:18px;">${hostIp}</span>
-          </div>
-          <button type="button" id="copyAdHocIpBtn" class="btn btn-sm btn-primary">📋 Copy IP</button>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
+          Host PRO Ad-Hoc Server IP — piliin at i-copy ang tamang IP kung saan naka-connect ang pangalawang device:
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
+          ${lanEntries.map((entry) => {
+            const meta = formatLanMeta(entry);
+            return `
+              <div class="lan-banner" style="margin:0;align-items:center;gap:10px;">
+                <div style="min-width:0;flex:1;">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:2px;">
+                    <span class="badge ${entry.kind === 'hotspot' ? 'badge-live' : 'badge-sky'}">${meta.badge}</span>
+                    <span style="color:var(--muted);font-size:11.5px;">${escapeHtml(meta.hint)} (${escapeHtml(entry.iface)})</span>
+                  </div>
+                  <span class="lan-url" style="font-size:17px;">${escapeHtml(entry.ip)}</span>
+                </div>
+                <button type="button" class="btn btn-sm btn-primary" data-copy-adhoc-ip="${escapeAttr(entry.ip)}">📋 Copy IP</button>
+              </div>
+            `;
+          }).join('')}
         </div>
 
         <div style="font-size:12.5px;color:#cbd5e1;line-height:1.55;margin-bottom:10px;background:var(--bg-soft);padding:10px 12px;border-radius:12px;">
           <strong>Paano magkita sa Metal Slug / PSP:</strong><br/>
           1. Parehong device → <strong>PPSSPP → Settings → Networking → Enable WLAN</strong>.<br/>
-          2. Host lang → i-on ang <strong>Enable built-in PRO Ad hoc server</strong>.<br/>
-          3. Parehong device → i-paste ang IP <strong><code>${hostIp}</code></strong> sa <strong>PRO Ad hoc server IP address</strong>.<br/>
-          4. I-launch ang parehong ISO sa ibaba → piliin ang <strong>Multiplayer / Ad-Hoc</strong> sa loob ng laro!
+          2. Host lang → i-ON ang <strong>Enable built-in PRO Ad hoc server</strong>.<br/>
+          3. Parehong device → i-paste ang <strong>Hotspot IP</strong> (kung naka-Hotspot) o <strong>Wi-Fi IP</strong> (kung same Wi-Fi) sa <strong>PRO Ad hoc server IP address</strong>.<br/>
+          4. Siguraduhing magkaiba ang MAC address (<strong>Change MAC address</strong> sa isang device).<br/>
+          5. I-launch ang parehong exact ISO/region sa ibaba → piliin ang <strong>Multiplayer / Ad-Hoc</strong> sa loob ng laro!
         </div>
 
         ${room.retroTitle ? `
@@ -2181,8 +2269,18 @@ function renderLobby() {
   mainView.querySelectorAll('[data-remove]').forEach((btn) => {
     btn.addEventListener('click', () => state.transport.send({ type: 'LOCAL_REMOVE_PLAYER', playerId: btn.dataset.remove }));
   });
+  mainView.querySelectorAll('[data-select-lan-ip]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.selectedLanIp = btn.dataset.selectLanIp;
+      playClick();
+      renderLobby();
+    });
+  });
   mainView.querySelectorAll('[data-switch]').forEach((btn) => {
-    btn.addEventListener('click', () => state.transport.send({ type: MSG.SELECT_GAME, gameId: btn.dataset.switch }));
+    btn.addEventListener('click', () => {
+      if (btn.dataset.switch === 'retro_ppsspp') fetchLanInfo(true);
+      state.transport.send({ type: MSG.SELECT_GAME, gameId: btn.dataset.switch });
+    });
   });
   mainView.querySelectorAll('[data-qr]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2204,7 +2302,16 @@ function renderLobby() {
   });
 
   if (isRetroLobby) {
-    mainView.querySelector('#copyAdHocIpBtn')?.addEventListener('click', () => copyText(hostIp, `Ad-Hoc IP copied: ${hostIp}`));
+    mainView.querySelector('#refreshAdHocIpsBtn')?.addEventListener('click', () => {
+      playClick();
+      fetchLanInfo(true).then(() => showToast('Network IPs refreshed!', 'ok'));
+    });
+    mainView.querySelectorAll('[data-copy-adhoc-ip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const ip = btn.dataset.copyAdhocIp;
+        copyText(ip, `Ad-Hoc IP copied: ${ip}`);
+      });
+    });
     const ppssppMount = mainView.querySelector('#lobbyPpssppStatus');
     const nativeCap = typeof window !== 'undefined' ? window.Capacitor?.Plugins?.LocalTransport : null;
     const statusPromise = nativeCap?.getPpssppStatus

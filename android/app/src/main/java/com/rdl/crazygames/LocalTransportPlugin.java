@@ -12,6 +12,7 @@ import android.os.Build;
 
 import androidx.annotation.NonNull;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -581,15 +582,44 @@ public class LocalTransportPlugin extends Plugin {
                 });
             }
             String url = embeddedHttpServer.start();
+            JSArray lanUrlsArr = new JSArray();
+            for (String[] entry : embeddedHttpServer.getLocalIpEntries()) {
+                JSObject item = new JSObject();
+                item.put("ip", entry[0]);
+                item.put("url", "http://" + entry[0] + ":" + port);
+                item.put("iface", entry[1]);
+                item.put("kind", entry[2]);
+                lanUrlsArr.put(item);
+            }
             JSObject res = new JSObject();
             res.put("ok", true);
             res.put("url", url);
             res.put("ip", embeddedHttpServer.getLocalIpAddress());
             res.put("port", port);
+            res.put("lanUrls", lanUrlsArr);
             call.resolve(res);
         } catch (Exception e) {
             call.reject("Could not start embedded host: " + e.getMessage(), e);
         }
+    }
+
+    @PluginMethod
+    public void getLanInfo(PluginCall call) {
+        int port = call.getInt("port", 8088);
+        JSArray lanUrlsArr = new JSArray();
+        for (String[] entry : EmbeddedHttpHostServer.collectLocalIpEntries()) {
+            JSObject item = new JSObject();
+            item.put("ip", entry[0]);
+            item.put("url", "http://" + entry[0] + ":" + port);
+            item.put("iface", entry[1]);
+            item.put("kind", entry[2]);
+            lanUrlsArr.put(item);
+        }
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        res.put("port", port);
+        res.put("lanUrls", lanUrlsArr);
+        call.resolve(res);
     }
 
     @PluginMethod

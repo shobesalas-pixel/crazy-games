@@ -102,11 +102,9 @@ jobs:
               --title "Crazy Games $TAG (Developer: R.D.L 👑)" \
               --notes "Official signed Android APK for **Crazy Games $TAG** (Developer: R.D.L 👑)
 
-          - **Bugfix:** Fixed the Solo Bot / Pass & Play Lobby crash (activeMode is not defined) when tapping Play on Snake & Ladder and other games!
-          - **23 Playable Games** (+ Pinoy Henyo, Perya Color Game, Reaction Duel & Tong-its!)
-          - **Extra Animations:** Ludo token hop, Sungka shell bounce, Snake & Ladder hop/climb/bite!
-          - **In-Lobby Quick Rules**, **Victory Share Card (PNG)**, **Profile Backup/Restore**, **Keep Screen Awake & Fullscreen**!
-          - **Staged Embedded Android Hotspot Host** ready for future LAN phone hosting!
+          - **PPSSPP Dual IP Matchmaker:** Shows all active **Hotspot** and **Wi-Fi** IPs side-by-side with per-IP **Copy IP** buttons, **Refresh IPs**, and a 5-step Taglish setup guide (including **Change MAC address** tip!).
+          - **QR IP Switcher:** Toggle between Hotspot IP and Wi-Fi IP right inside the Wi-Fi QR card when both are active.
+          - **SHAREit-Style Radar Scanner**, **Streamlined Play Hub**, **Built-in Android Hotspot/Wi-Fi Host**, **Nearby P2P**, and **23 Playable Games** with smooth animations!
 
           **Permanent Download Link:**
           https://github.com/${{ github.repository }}/releases/latest/download/CrazyGames-release.apk" \

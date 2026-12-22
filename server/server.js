@@ -34,6 +34,22 @@ const MIME_TYPES = {
   '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 
+function classifyLanInterface(iface, address) {
+  const n = String(iface || '').toLowerCase();
+  const ip = String(address || '');
+  if (
+    n.includes('hotspot') || n.includes('local area connection*') || n.includes('softap')
+    || n.startsWith('ap') || n.includes('swlan') || n.includes('wlan1') || n.includes('tether')
+    || ip.startsWith('192.168.43.') || ip.startsWith('192.168.137.') || ip.startsWith('192.168.49.')
+  ) {
+    return 'hotspot';
+  }
+  if (n.includes('wi-fi') || n.includes('wifi') || n.includes('wlan')) {
+    return 'wifi';
+  }
+  return 'lan';
+}
+
 export function getLanAddresses() {
   const nets = os.networkInterfaces();
   const ips = [];
@@ -41,10 +57,12 @@ export function getLanAddresses() {
     for (const net of nets[name] || []) {
       const familyV4 = net.family === 'IPv4' || net.family === 4;
       if (familyV4 && !net.internal) {
-        ips.push({ iface: name, address: net.address });
+        ips.push({ iface: name, address: net.address, kind: classifyLanInterface(name, net.address) });
       }
     }
   }
+  const rank = { hotspot: 0, wifi: 1, lan: 2 };
+  ips.sort((a, b) => (rank[a.kind] ?? 2) - (rank[b.kind] ?? 2));
   return ips;
 }
 
@@ -660,6 +678,7 @@ export function createHubServer() {
           lanUrls: lanIps.map((i) => ({
             iface: i.iface,
             ip: i.address,
+            kind: i.kind,
             url: `http://${i.address}:${port}`,
           })),
           games: getGameList().map((g) => ({

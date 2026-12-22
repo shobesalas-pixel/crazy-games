@@ -85,7 +85,10 @@ export class WifiLanTransport extends BaseTransport {
 
   async _connectNativeHost(plugin) {
     const res = await plugin.startEmbeddedHost({ port: 8088 });
-    this.hostInfo = { lanUrls: [{ ip: res.ip, url: res.url, iface: 'Hotspot / Wi-Fi' }] };
+    const lanUrls = Array.isArray(res.lanUrls) && res.lanUrls.length > 0
+      ? res.lanUrls
+      : [{ ip: res.ip, url: res.url, iface: 'Hotspot / Wi-Fi', kind: 'wifi' }];
+    this.hostInfo = { lanUrls };
     this.clientId = 'host_phone';
 
     if (!this._listenersAttached) {
