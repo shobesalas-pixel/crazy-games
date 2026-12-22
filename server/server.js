@@ -9,12 +9,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { acceptWebSocket } from './ws.js';
 import { MSG, generateRoomCode, sanitizeName } from '../public/shared/protocol.js';
 import { getGame, getGameList } from '../public/shared/registry.js';
 import { PLAYER_COLORS } from '../public/shared/games/snake_ladder.js';
+import { scanRetroFolder, getDesktopRetroDir, detectConsole, findDesktopPPSSPP } from './retro_scanner.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -47,7 +49,7 @@ export function getLanAddresses() {
 }
 
 export function createHubServer() {
-  /** @type {Map<string, { id: string, conn: any, roomCode: string | null }>} */
+  /** @type {Map<string, { id: string, conn: any, roomCode: string | null, httpQueue?: string[] }>} */
   const clients = new Map();
   /** @type {Map<string, any>} */
   const rooms = new Map();
@@ -84,6 +86,8 @@ export function createHubServer() {
             phase: room.phase,
             maxPlayers: room.maxPlayers,
             players: room.players,
+            retroFileName: room.retroFileName || '',
+            retroTitle: room.retroTitle || '',
             gameState: viewerGameState,
             lastEvent: room.lastEvent,
           },
@@ -169,6 +173,8 @@ export function createHubServer() {
             {
               id: client.id,
               name: playerName,
+              avatarEmoji: typeof msg.avatarEmoji === 'string' ? msg.avatarEmoji.slice(0, 4) : '👑',
+              avatarDataUrl: typeof msg.avatarDataUrl === 'string' && msg.avatarDataUrl.length <= 45000 ? msg.avatarDataUrl : '',
               color: PLAYER_COLORS[0],
               ready: true,
               isHost: true,
@@ -208,6 +214,8 @@ export function createHubServer() {
         room.players.push({
           id: client.id,
           name: playerName,
+          avatarEmoji: typeof msg.avatarEmoji === 'string' ? msg.avatarEmoji.slice(0, 4) : '😎',
+          avatarDataUrl: typeof msg.avatarDataUrl === 'string' && msg.avatarDataUrl.length <= 45000 ? msg.avatarDataUrl : '',
           color: freeColor,
           ready: true,
           isHost: false,
@@ -241,6 +249,16 @@ export function createHubServer() {
           sendError(client, 'Only the host can change the game.');
           return;
         }
+        if (msg.gameId === 'retro_ppsspp') {
+          room.gameId = 'retro_ppsspp';
+          room.maxPlayers = 4;
+          room.phase = 'lobby';
+          room.gameState = null;
+          room.retroTitle = room.retroTitle || '';
+          room.lastEvent = { type: 'game_selected', text: 'Host opened Retro / PPSSPP Ad-Hoc Lobby.' };
+          broadcastRoom(room);
+          break;
+        }
         const game = getGame(msg.gameId);
         if (!game || game.status !== 'playable') {
           sendError(client, 'Selected game is not playable yet.');
@@ -251,6 +269,16 @@ export function createHubServer() {
         room.phase = 'lobby';
         room.gameState = null;
         room.lastEvent = { type: 'game_selected', text: `Host selected ${game.name}.` };
+        broadcastRoom(room);
+        break;
+      }
+
+      case 'RETRO_SELECT_ROM': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.hostId !== client.id) return;
+        room.retroFileName = String(msg.fileName || '').slice(0, 120);
+        room.retroTitle = String(msg.title || msg.fileName || '').slice(0, 80);
+        room.lastEvent = { type: 'retro_selected', text: `Host selected ${room.retroTitle} for PPSSPP Ad-Hoc!` };
         broadcastRoom(room);
         break;
       }
@@ -272,7 +300,9 @@ export function createHubServer() {
           return;
         }
         const activePlayers = room.players.slice(0, game.maxPlayers);
-        room.gameState = game.engine.createInitialState(activePlayers);
+        const houseOpts = msg.options && typeof msg.options === 'object' ? msg.options : {};
+        room.houseOpts = houseOpts;
+        room.gameState = game.engine.createInitialState(activePlayers, houseOpts);
         room.phase = 'playing';
         room.lastEvent = { type: 'start', text: `${game.name} started!` };
         broadcastRoom(room);
@@ -310,11 +340,120 @@ export function createHubServer() {
         const opts =
           room.gameId === 'tictactoe' && room.gameState
             ? { scores: room.gameState.scores, swapStarter: true }
-            : {};
+            : (room.houseOpts || {});
         room.gameState = game.engine.createInitialState(room.players.slice(0, game.maxPlayers), opts);
         room.phase = 'playing';
         room.lastEvent = { type: 'rematch', text: 'Rematch started!' };
         broadcastRoom(room);
+        break;
+      }
+
+      case MSG.CHAT: {
+        const room = rooms.get(client.roomCode);
+        if (!room) return;
+        const sender = room.players.find((p) => p.id === client.id);
+        if (!sender) return;
+        const text = String(msg.text || '').trim().slice(0, 120);
+        if (!text) return;
+        const payload = JSON.stringify({
+          type: MSG.CHAT_EVENT,
+          fromId: sender.id,
+          fromName: sender.name,
+          avatarEmoji: sender.avatarEmoji || '👑',
+          text,
+          ts: Date.now(),
+        });
+        for (const p of room.players) {
+          const c = clients.get(p.id);
+          if (c?.conn) c.conn.send(payload);
+        }
+        break;
+      }
+
+      case MSG.REACTION: {
+        const room = rooms.get(client.roomCode);
+        if (!room) return;
+        const sender = room.players.find((p) => p.id === client.id);
+        if (!sender) return;
+        const text = String(msg.text || '').trim().slice(0, 14);
+        if (!text) return;
+        const payload = JSON.stringify({
+          type: MSG.REACTION_EVENT,
+          fromId: sender.id,
+          fromName: sender.name,
+          avatarEmoji: sender.avatarEmoji || '👑',
+          text,
+          ts: Date.now(),
+        });
+        for (const p of room.players) {
+          const c = clients.get(p.id);
+          if (c?.conn) c.conn.send(payload);
+        }
+        break;
+      }
+
+      case 'TOURN_SYNC': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.hostId !== client.id) return;
+        room.tournament = msg.tournament || null;
+        broadcastRoom(room);
+        break;
+      }
+
+      case 'SPECTATOR_CHEER': {
+        const room = rooms.get(client.roomCode);
+        if (!room) return;
+        const sender = room.players.find((p) => p.id === client.id);
+        if (!sender) return;
+        const pickName = String(msg.targetName || '').slice(0, 20);
+        const payload = JSON.stringify({
+          type: MSG.REACTION_EVENT,
+          fromId: sender.id,
+          fromName: sender.name,
+          avatarEmoji: '📣',
+          text: pickName ? `Cheering ${pickName}!` : 'Let\'s go!!',
+          ts: Date.now(),
+        });
+        for (const p of room.players) {
+          const c = clients.get(p.id);
+          if (c?.conn) c.conn.send(payload);
+        }
+        break;
+      }
+
+      case 'ARCADE_INPUT': {
+        const room = rooms.get(client.roomCode);
+        if (!room) return;
+        const pIdx = room.players.findIndex((p) => p.id === client.id);
+        if (pIdx === -1) return;
+        const relay = JSON.stringify({
+          type: 'ARCADE_INPUT',
+          fromId: client.id,
+          playerSlot: pIdx === 0 ? 1 : 2,
+          button: String(msg.button || '').slice(0, 16),
+          pressed: Boolean(msg.pressed),
+          ts: Date.now(),
+        });
+        // Relay input directly to the room host (and keep P1 echo low)
+        const hostClient = clients.get(room.hostId);
+        if (hostClient?.conn) hostClient.conn.send(relay);
+        break;
+      }
+
+      case 'ARCADE_START': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.hostId !== client.id) return;
+        const payload = JSON.stringify({
+          type: 'ARCADE_STATE',
+          romId: String(msg.romId || 'homebrew_demo').slice(0, 80),
+          romName: String(msg.romName || 'Retro Squad Demo').slice(0, 80),
+          console: String(msg.console || 'DEMO').slice(0, 20),
+          active: Boolean(msg.active),
+        });
+        for (const p of room.players) {
+          const c = clients.get(p.id);
+          if (c?.conn) c.conn.send(payload);
+        }
         break;
       }
 
@@ -340,6 +479,171 @@ export function createHubServer() {
   const server = http.createServer((req, res) => {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const pathname = decodeURIComponent(reqUrl.pathname);
+
+    if (pathname === '/api/lan/connect' && req.method === 'POST') {
+      const clientId = 'c_' + crypto.randomBytes(6).toString('hex');
+      const httpQueue = [];
+      const conn = {
+        send: (text) => {
+          httpQueue.push(text);
+          if (httpQueue.length > 60) httpQueue.shift();
+          return true;
+        },
+        close: () => {},
+      };
+      const client = { id: clientId, conn, roomCode: null, httpQueue };
+      clients.set(clientId, client);
+      sendJson(client, { type: MSG.WELCOME, clientId, transport: 'wifi_lan' });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.end(JSON.stringify({ ok: true, clientId }));
+      return;
+    }
+
+    if (pathname === '/api/lan/send' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+        if (body.length > 100000) req.destroy();
+      });
+      req.on('end', () => {
+        try {
+          const parsed = JSON.parse(body || '{}');
+          const client = clients.get(parsed.clientId);
+          if (!client) {
+            res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'Session expired.' }));
+            return;
+          }
+          handleMessage(client, parsed.msg);
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true }));
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Invalid JSON.' }));
+        }
+      });
+      return;
+    }
+
+    if (pathname === '/api/lan/poll') {
+      const clientId = reqUrl.searchParams.get('clientId');
+      const client = clients.get(clientId);
+      if (!client || !client.httpQueue) {
+        res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, messages: [] }));
+        return;
+      }
+      const messages = client.httpQueue.splice(0, client.httpQueue.length);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.end(JSON.stringify({ ok: true, messages }));
+      return;
+    }
+
+    if (pathname === '/api/lan/disconnect' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; if (body.length > 2048) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const { clientId } = JSON.parse(body || '{}');
+          const client = clients.get(clientId);
+          if (client) {
+            removeClientFromRoom(client);
+            clients.delete(clientId);
+          }
+        } catch {}
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+      return;
+    }
+
+    if (pathname === '/api/retro/ppsspp-status') {
+      const exe = findDesktopPPSSPP();
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(
+        JSON.stringify({
+          installed: Boolean(exe),
+          path: exe || null,
+          downloadUrl: 'https://www.ppsspp.org/download/',
+        })
+      );
+      return;
+    }
+
+    if (pathname === '/api/retro/launch-ppsspp' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+        if (body.length > 4096) req.destroy();
+      });
+      req.on('end', () => {
+        try {
+          const parsed = JSON.parse(body || '{}');
+          const fileName = path.basename(String(parsed.fileName || ''));
+          const dir = getDesktopRetroDir();
+          const target = path.normalize(path.join(dir, fileName));
+          if (!fileName || !target.startsWith(dir) || !detectConsole(fileName) || !fs.existsSync(target)) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'File not found in Desktop\\retro games.' }));
+            return;
+          }
+          const exe = findDesktopPPSSPP();
+          if (!exe) {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                installed: false,
+                downloadUrl: 'https://www.ppsspp.org/download/',
+                message: 'PPSSPP is not installed on this PC yet.',
+              })
+            );
+            return;
+          }
+          const child = spawn(exe, [target], { detached: true, stdio: 'ignore' });
+          child.unref();
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, installed: true, fileName }));
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Invalid launch request.' }));
+        }
+      });
+      return;
+    }
+
+    if (pathname === '/api/retro/roms') {
+      const scan = scanRetroFolder();
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.end(JSON.stringify(scan));
+      return;
+    }
+
+    if (pathname.startsWith('/api/retro/rom/')) {
+      const fileName = path.basename(decodeURIComponent(pathname.slice('/api/retro/rom/'.length)));
+      const dir = getDesktopRetroDir();
+      const target = path.normalize(path.join(dir, fileName));
+      if (!target.startsWith(dir) || !detectConsole(fileName)) {
+        res.writeHead(403);
+        res.end('Forbidden');
+        return;
+      }
+      fs.stat(target, (err, stat) => {
+        if (err || !stat.isFile()) {
+          res.writeHead(404);
+          res.end('ROM not found');
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': stat.size,
+        });
+        const stream = fs.createReadStream(target);
+        stream.on('error', () => res.destroy());
+        stream.pipe(res);
+      });
+      return;
+    }
 
     if (pathname === '/api/info') {
       const addr = server.address();
@@ -441,7 +745,7 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isMain) {
   const PORT = Number(process.env.PORT || 3000);
   const { server } = createHubServer();
-  server.listen(PORT, '0.0.0.0', () => {
+  server.listen(PORT, () => {
     const ips = getLanAddresses();
     console.log('\n👑 Crazy Games LAN Host (Developer: R.D.L) is running!');
     console.log(`   Local PC : http://localhost:${PORT}`);

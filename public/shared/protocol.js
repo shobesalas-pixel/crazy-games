@@ -1,6 +1,6 @@
 /**
  * Shared client/server wire protocol for all transports
- * (Wi-Fi/LAN WebSocket, Nearby Connections, Bluetooth, Pass-and-Play / vs AI Bot).
+ * (Wi-Fi/LAN WebSocket, Nearby Connections, Bluetooth, Solo Bot / Pass & Play).
  */
 
 export const MSG = {
@@ -11,6 +11,8 @@ export const MSG = {
   SELECT_GAME: 'SELECT_GAME',
   START_GAME: 'START_GAME',
   GAME_ACTION: 'GAME_ACTION',
+  REACTION: 'REACTION',
+  CHAT: 'CHAT',
   REMATCH: 'REMATCH',
   RETURN_LOBBY: 'RETURN_LOBBY',
   PING: 'PING',
@@ -18,9 +20,13 @@ export const MSG = {
   WELCOME: 'WELCOME',
   ROOM_STATE: 'ROOM_STATE',
   GAME_EVENT: 'GAME_EVENT',
+  REACTION_EVENT: 'REACTION_EVENT',
+  CHAT_EVENT: 'CHAT_EVENT',
   ERROR: 'ERROR',
   PONG: 'PONG',
 };
+
+export const QUICK_REACTIONS = ['😂', '🔥', 'GG!', 'Nice!', 'Bilisan!', 'Rematch!'];
 
 export const TRANSPORT_MODES = [
   {
@@ -28,13 +34,13 @@ export const TRANSPORT_MODES = [
     name: 'Wi-Fi / Hotspot',
     shortName: 'Wi-Fi / LAN',
     icon: '📶',
-    bestFor: '2–6 players (Snake & Ladder, Ludo, Pusoy Dos, Chess)',
+    bestFor: '2–6 players (all 9 games + QR instant join)',
     range: 'Router / Hotspot (~30–50m)',
     platforms: ['Android', 'iOS', 'Web'],
     status: 'live',
     statusLabel: 'Live Now',
     description:
-      'Connect all phones to the same Wi-Fi or one phone\'s Hotspot. Host creates a room code; others join with zero internet needed.',
+      'Connect all phones to the same Wi-Fi or Hotspot. Scan the QR code in the lobby or enter the 4-letter code — zero internet needed.',
   },
   {
     id: 'local_passplay',
@@ -60,20 +66,20 @@ export const TRANSPORT_MODES = [
     status: 'native_bridge',
     statusLabel: 'Wired in APK',
     description:
-      'Phone-to-phone Host/Client mode using Google Nearby Connections API (no PC or router needed when running the Crazy Games Android APK!).',
+      'Phone-to-phone Host/Client mode using Google Nearby Connections API (no PC or router needed in the Crazy Games Android APK).',
   },
   {
     id: 'bluetooth',
     name: 'Bluetooth',
     shortName: 'Bluetooth',
     icon: '🔵',
-    bestFor: '2 players phone-to-phone (Chess, Dama, Tic-Tac-Toe)',
+    bestFor: '2 players phone-to-phone (Chess, Dama, Sungka)',
     range: 'Direct BT (~10m)',
     platforms: ['Android APK (RFCOMM Host)', 'iOS (CoreBluetooth)'],
     status: 'native_bridge',
     statusLabel: 'Wired in APK',
     description:
-      'Direct phone-to-phone Bluetooth RFCOMM Host/Client mode wired inside the Crazy Games Android APK (for paired phones).',
+      'Direct phone-to-phone Bluetooth RFCOMM Host/Client mode wired inside the Crazy Games Android APK.',
   },
 ];
 

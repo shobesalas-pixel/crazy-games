@@ -3,6 +3,7 @@
  */
 
 import { coordToSq, getAllLegalMoves, getLegalMovesForSquare } from '../shared/games/dama.js';
+import { getSettings } from '../shared/audio.js';
 
 let selectedSq = null;
 let manualFlip = null;
@@ -123,7 +124,7 @@ export function renderDama(container, ctx) {
   });
 
   container.querySelector('#damaResignBtn')?.addEventListener('click', () => {
-    if (confirm('Resign this Dama match?')) {
+    if (!getSettings().confirmResign || confirm('Resign this Dama match?')) {
       selectedSq = null;
       onAction({ type: 'RESIGN' });
     }

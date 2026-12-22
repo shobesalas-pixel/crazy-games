@@ -11,3 +11,6 @@ android/.idea/
 android/*.iml
 ios/Pods/
 ios/App/build/
+*.jks
+*.keystore
+keystore.properties

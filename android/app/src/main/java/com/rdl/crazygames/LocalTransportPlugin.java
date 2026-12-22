@@ -39,8 +39,10 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -78,6 +80,7 @@ public class LocalTransportPlugin extends Plugin {
     private ConnectionsClient connectionsClient;
     private final Set<String> connectedEndpoints = Collections.synchronizedSet(new HashSet<>());
     private final List<BluetoothSocket> btSockets = Collections.synchronizedList(new ArrayList<>());
+    private final Map<String, BluetoothSocket> btSocketByPeer = Collections.synchronizedMap(new HashMap<>());
     private volatile BluetoothServerSocket btServerSocket;
     private final ExecutorService executor = Executors.newCachedThreadPool();
 
@@ -184,6 +187,196 @@ public class LocalTransportPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void launchInPPSSPP(PluginCall call) {
+        String rawName = call.getString("fileName", "");
+        if (rawName == null || rawName.isEmpty()) {
+            call.reject("Missing ROM filename.");
+            return;
+        }
+        String safeName = new java.io.File(rawName).getName();
+        java.io.File downloads = android.os.Environment.getExternalStoragePublicDirectory(
+            android.os.Environment.DIRECTORY_DOWNLOADS
+        );
+        java.io.File romFile = new java.io.File(new java.io.File(downloads, "retro games"), safeName);
+        if (!romFile.exists()) {
+            call.reject("File not found in Downloads/retro games: " + safeName);
+            return;
+        }
+
+        android.content.pm.PackageManager pm = getContext().getPackageManager();
+        String[] pkgs = new String[] { "org.ppsspp.ppsspp", "org.ppsspp.ppssppgold" };
+        String targetPkg = null;
+        for (String p : pkgs) {
+            if (pm.getLaunchIntentForPackage(p) != null) {
+                targetPkg = p;
+                break;
+            }
+        }
+
+        if (targetPkg == null) {
+            try {
+                android.content.Intent store = new android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://play.google.com/store/apps/details?id=org.ppsspp.ppsspp")
+                );
+                store.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(store);
+            } catch (Exception ignored) {
+            }
+            JSObject res = new JSObject();
+            res.put("ok", false);
+            res.put("installed", false);
+            res.put("message", "PPSSPP is not installed yet — opened Play Store.");
+            call.resolve(res);
+            return;
+        }
+
+        try {
+            android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                getContext(),
+                getContext().getPackageName() + ".fileprovider",
+                romFile
+            );
+            android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            intent.setComponent(new android.content.ComponentName(targetPkg, "org.ppsspp.ppsspp.PpssppActivity"));
+            intent.setDataAndType(uri, "*/*");
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            getContext().startActivity(intent);
+            JSObject res = new JSObject();
+            res.put("ok", true);
+            res.put("installed", true);
+            res.put("package", targetPkg);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Could not launch PPSSPP: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void getPpssppStatus(PluginCall call) {
+        android.content.pm.PackageManager pm = getContext().getPackageManager();
+        String[] pkgs = new String[] { "org.ppsspp.ppsspp", "org.ppsspp.ppssppgold" };
+        String found = null;
+        for (String p : pkgs) {
+            if (pm.getLaunchIntentForPackage(p) != null) {
+                found = p;
+                break;
+            }
+        }
+        JSObject res = new JSObject();
+        res.put("installed", found != null);
+        res.put("package", found != null ? found : "");
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void requestStoragePermission(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !android.os.Environment.isExternalStorageManager()) {
+            try {
+                android.content.Intent intent = new android.content.Intent(
+                    android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    android.net.Uri.parse("package:" + getContext().getPackageName())
+                );
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(intent);
+            } catch (Exception e) {
+                android.content.Intent fallback = new android.content.Intent(
+                    android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION
+                );
+                fallback.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(fallback);
+            }
+            JSObject res = new JSObject();
+            res.put("granted", false);
+            res.put("openedSettings", true);
+            call.resolve(res);
+            return;
+        }
+        JSObject res = new JSObject();
+        res.put("granted", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void listRetroRoms(PluginCall call) {
+        // Scans Android Download/retro games folder for user-provided legal ROMs & PSP ISOs
+        boolean needsStorage = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+            && !android.os.Environment.isExternalStorageManager();
+        java.io.File downloads = android.os.Environment.getExternalStoragePublicDirectory(
+            android.os.Environment.DIRECTORY_DOWNLOADS
+        );
+        java.io.File retroDir = new java.io.File(downloads, "retro games");
+        if (!retroDir.exists() && !needsStorage) {
+            retroDir.mkdirs();
+        }
+        com.getcapacitor.JSArray arr = new com.getcapacitor.JSArray();
+        java.io.File[] files = retroDir.listFiles();
+        Set<String> ignored = new HashSet<>();
+        Collections.addAll(ignored, "readme.md", "changelog.md", "license.md", "contributing.md");
+
+        if (files != null) {
+            for (java.io.File f : files) {
+                if (!f.isFile()) continue;
+                String name = f.getName();
+                String lower = name.toLowerCase();
+                if (ignored.contains(lower)) continue;
+
+                String sys = null;
+                String core = null;
+                String badgeColor = "#64748b";
+                boolean unsupported = false;
+                long sizeBytes = f.length();
+
+                if (lower.endsWith(".iso") || lower.endsWith(".cso") || lower.endsWith(".pbp")) {
+                    sys = "PSP / Disc"; core = "disc"; badgeColor = "#8b5cf6"; unsupported = true;
+                } else if (lower.endsWith(".nes")) {
+                    sys = "NES"; core = "nes"; badgeColor = "#ef4444";
+                } else if (lower.endsWith(".sfc") || lower.endsWith(".smc")) {
+                    sys = "SNES"; core = "snes"; badgeColor = "#a855f7";
+                } else if (lower.endsWith(".gba")) {
+                    sys = "GBA"; core = "gba"; badgeColor = "#6366f1";
+                } else if (lower.endsWith(".gb")) {
+                    sys = "Game Boy"; core = "gb"; badgeColor = "#84cc16";
+                } else if (lower.endsWith(".gbc")) {
+                    sys = "Game Boy Color"; core = "gbc"; badgeColor = "#10b981";
+                } else if (lower.endsWith(".md") || lower.endsWith(".gen")) {
+                    sys = "Genesis"; core = "segaMD"; badgeColor = "#3b82f6";
+                } else if (lower.endsWith(".zip")) {
+                    if (sizeBytes > 150L * 1024L * 1024L) {
+                        sys = "Disc Archive"; core = "disc"; badgeColor = "#8b5cf6"; unsupported = true;
+                    } else {
+                        sys = "Arcade / NeoGeo"; core = "fbneo"; badgeColor = "#f59e0b";
+                    }
+                }
+
+                if (sys != null) {
+                    String sizeLabel = sizeBytes >= 1024L * 1024L
+                        ? String.format(java.util.Locale.US, "%.1f MB", sizeBytes / (1024.0 * 1024.0))
+                        : String.format(java.util.Locale.US, "%.0f KB", sizeBytes / 1024.0);
+                    JSObject item = new JSObject();
+                    item.put("id", name);
+                    item.put("fileName", name);
+                    item.put("title", name.replaceFirst("\\.[^.]+$", "").replace('_', ' '));
+                    item.put("system", sys);
+                    item.put("core", core);
+                    item.put("badgeColor", badgeColor);
+                    item.put("sizeBytes", sizeBytes);
+                    item.put("sizeLabel", sizeLabel);
+                    item.put("unsupportedInBrowser", unsupported);
+                    item.put("romUrl", "");
+                    arr.put(item);
+                }
+            }
+        }
+        JSObject res = new JSObject();
+        res.put("dir", retroDir.getAbsolutePath());
+        res.put("androidDir", "Downloads/retro games");
+        res.put("needsStoragePermission", needsStorage);
+        res.put("roms", arr);
+        call.resolve(res);
+    }
+
+    @PluginMethod
     public void stopNearby(PluginCall call) {
         try {
             ConnectionsClient c = getNearby();
@@ -234,6 +427,7 @@ public class LocalTransportPlugin extends Plugin {
                     adapter.cancelDiscovery();
                     socket.connect();
                     btSockets.add(socket);
+                    btSocketByPeer.put(deviceAddress, socket);
                     emitStatus("bluetooth", "peer_connected", deviceAddress);
                     listenBluetoothSocket(socket, deviceAddress);
                 } catch (Exception e) {
@@ -253,6 +447,7 @@ public class LocalTransportPlugin extends Plugin {
                         if (socket != null) {
                             String addr = socket.getRemoteDevice() != null ? socket.getRemoteDevice().getAddress() : "peer";
                             btSockets.add(socket);
+                            btSocketByPeer.put(addr, socket);
                             emitStatus("bluetooth", "peer_connected", addr);
                             executor.execute(() -> listenBluetoothSocket(socket, addr));
                         }
@@ -284,6 +479,7 @@ public class LocalTransportPlugin extends Plugin {
                 }
             }
             btSockets.clear();
+            btSocketByPeer.clear();
         }
         call.resolve();
     }
@@ -292,10 +488,23 @@ public class LocalTransportPlugin extends Plugin {
     public void sendPayload(PluginCall call) {
         String mode = call.getString("mode", "nearby");
         String data = call.getString("data", "{}");
+        String peerId = call.getString("peerId", null);
 
         if ("bluetooth".equalsIgnoreCase(mode)) {
             byte[] framed = (data + "\n").getBytes(StandardCharsets.UTF_8);
             executor.execute(() -> {
+                if (peerId != null && !peerId.isEmpty()) {
+                    BluetoothSocket target = btSocketByPeer.get(peerId);
+                    if (target != null) {
+                        try {
+                            OutputStream os = target.getOutputStream();
+                            os.write(framed);
+                            os.flush();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    return;
+                }
                 synchronized (btSockets) {
                     for (BluetoothSocket s : btSockets) {
                         try {
@@ -312,8 +521,16 @@ public class LocalTransportPlugin extends Plugin {
         }
 
         List<String> targets;
-        synchronized (connectedEndpoints) {
-            targets = new ArrayList<>(connectedEndpoints);
+        if (peerId != null && !peerId.isEmpty()) {
+            if (!connectedEndpoints.contains(peerId)) {
+                call.reject("Target Nearby peer is not connected.");
+                return;
+            }
+            targets = Collections.singletonList(peerId);
+        } else {
+            synchronized (connectedEndpoints) {
+                targets = new ArrayList<>(connectedEndpoints);
+            }
         }
         if (targets.isEmpty()) {
             call.reject("No connected Nearby peers.");
@@ -333,6 +550,7 @@ public class LocalTransportPlugin extends Plugin {
         } catch (Exception ignored) {
         } finally {
             btSockets.remove(socket);
+            btSocketByPeer.remove(peerId);
             emitStatus("bluetooth", "peer_disconnected", peerId);
         }
     }

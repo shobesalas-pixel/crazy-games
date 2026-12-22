@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { createHubServer } from '../server/server.js';
 import { encodeFrame } from '../server/ws.js';
 import { MSG } from '../public/shared/protocol.js';
+import { EmbeddedP2PHost } from '../public/shared/transports/p2p_host.js';
 
 /** Tiny masked RFC 6455 test client using built-in Node.js modules */
 function connectClient(port) {
@@ -185,10 +186,52 @@ test('LAN Multiplayer E2E: 3 phones join room, play Snake & Ladder, switch to Ch
     // Disjoint private hands
     const set1 = new Set(pd1.room.gameState.myHand.map((c) => c.id));
     for (const c of pd2.room.gameState.myHand) assert.equal(set1.has(c.id), false);
+
+    // Quick Emoji Reaction broadcast reaches all peers in the room
+    p1.send({ type: MSG.REACTION, text: 'GG!' });
+    const rx = await p2.nextMessage((m) => m.type === MSG.REACTION_EVENT);
+    assert.equal(rx.text, 'GG!');
+    assert.equal(rx.fromName, 'Juan');
+
+    // Mini Text Chat broadcast reaches all peers in the room
+    p2.send({ type: MSG.CHAT, text: 'Tara rematch mga lodi!' });
+    const chat = await p1.nextMessage((m) => m.type === MSG.CHAT_EVENT);
+    assert.equal(chat.text, 'Tara rematch mga lodi!');
+    assert.equal(chat.fromName, 'Maria');
   } finally {
     p1.close();
     p2.close();
     p3.close();
     await new Promise((r) => server.close(r));
   }
+});
+
+test('EmbeddedP2PHost (APK Nearby/BT): targeted private hands, chat relay & house rules', () => {
+  const sentToPeers = [];
+  const hostEvents = [];
+  const host = new EmbeddedP2PHost(
+    (peerId, obj) => sentToPeers.push({ peerId, obj }),
+    (obj) => hostEvents.push(obj)
+  );
+
+  host.handleLocalCommand({ type: MSG.CREATE_ROOM, playerName: 'Host', gameId: 'crazy8s', transport: 'nearby' });
+  host.handleIncomingPacket('peer_a', { type: MSG.JOIN_ROOM, playerName: 'Ana' });
+  host.handleLocalCommand({ type: MSG.START_GAME, options: { stackPlusTwo: true } });
+
+  const hostRoom = hostEvents.filter((e) => e.type === MSG.ROOM_STATE).at(-1).room;
+  const peerMsg = sentToPeers.filter((x) => x.peerId === 'peer_a' && x.obj.type === MSG.ROOM_STATE).at(-1).obj.room;
+  assert.equal(hostRoom.gameState.hands, undefined);
+  assert.equal(peerMsg.gameState.hands, undefined);
+  assert.equal(hostRoom.gameState.stackPlusTwo, true);
+  assert.equal(peerMsg.gameState.stackPlusTwo, true);
+  assert.equal(hostRoom.gameState.myHand.length, 7);
+  assert.equal(peerMsg.gameState.myHand.length, 7);
+
+  // Disjoint hands sent to separate peerIds
+  const hIds = new Set(hostRoom.gameState.myHand.map((c) => c.id));
+  for (const c of peerMsg.gameState.myHand) assert.equal(hIds.has(c.id), false);
+
+  // Chat relay works in P2P
+  host.handleIncomingPacket('peer_a', { type: MSG.CHAT, text: 'GG host!' });
+  assert.equal(hostEvents.some((e) => e.type === MSG.CHAT_EVENT && e.text === 'GG host!'), true);
 });

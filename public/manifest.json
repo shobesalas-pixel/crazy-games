@@ -1,18 +1,23 @@
 {
-  "name": "crazy-games",
-  "short_name": "CrazyGames",
-  "description": "Crazy Games — All-in-one offline & local multiplayer board/card games by R.D.L.",
+  "name": "Crazy Games — Developer: R.D.L",
+  "short_name": "Crazy Games",
+  "description": "All-in-one offline & local multiplayer board, card, and party game hub!",
   "start_url": "/",
   "display": "standalone",
-  "orientation": "portrait",
   "background_color": "#0b1220",
   "theme_color": "#f59e0b",
+  "orientation": "any",
   "icons": [
+    {
+      "src": "/icons/app-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
     {
       "src": "/icons/crazy-games-icon.svg",
       "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "type": "image/svg+xml"
     }
   ]
 }

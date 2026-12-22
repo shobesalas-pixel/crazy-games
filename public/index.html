@@ -18,32 +18,26 @@
         <img src="/icons/crazy-games-icon.svg" alt="Crazy Games" class="brand-logo" />
         <div>
           <div class="brand-title">Crazy Games</div>
-          <div class="brand-sub">Offline / Local Multiplayer</div>
+          <div class="brand-sub">Developer: <span class="brand-dev">R.D.L 👑</span></div>
         </div>
+      </div>
+
+      <div class="header-center" id="headerCenter">
+        <div class="header-search-wrap" id="headerSearchWrap">
+          <span class="header-search-icon">🔍</span>
+          <input type="search" id="headerSearch" class="header-search" placeholder="Search games…" aria-label="Search games" />
+        </div>
+        <div class="header-hud" id="headerHud" role="button" tabindex="0" title="Open Account & Stats"></div>
       </div>
 
       <div class="topbar-right">
-        <div class="theme-picker" role="group" aria-label="Accent color theme">
-          <button type="button" class="theme-swatch" data-theme-pick="gold" title="Gold Theme" aria-label="Gold"></button>
-          <button type="button" class="theme-swatch" data-theme-pick="emerald" title="Emerald Theme" aria-label="Emerald"></button>
-          <button type="button" class="theme-swatch" data-theme-pick="cyber" title="Cyber Theme" aria-label="Cyber"></button>
-          <button type="button" class="theme-swatch" data-theme-pick="crimson" title="Crimson Theme" aria-label="Crimson"></button>
-        </div>
         <span id="connBadge" class="badge badge-muted">Idle</span>
+        <button type="button" id="settingsBtn" class="account-chip" title="Account & Settings" aria-label="Account and Settings">
+          <span id="headerAvatar"></span>
+          <span class="account-gear">⚙</span>
+        </button>
       </div>
     </header>
-
-    <div class="dev-bar">
-      <div class="dev-credit" id="devCredit">Developer: R.D.L 👑</div>
-    </div>
-
-    <nav class="nav-tabs" id="navTabs" role="tablist">
-      <button type="button" class="nav-tab active" data-tab="play" role="tab">🎮 Play Hub</button>
-      <button type="button" class="nav-tab" data-tab="profile" role="tab">
-        <span id="navAvatar"></span>
-        <span id="navProfileLabel">Profile</span>
-      </button>
-    </nav>
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
     <div id="modalRoot"></div>
@@ -58,5 +52,11 @@
   </div>
 
   <script type="module" src="/app.js"></script>
+  <script>
+    const isNativeCap = Boolean(window.Capacitor?.isNativePlatform?.());
+    if (!isNativeCap && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+  </script>
 </body>
 </html>

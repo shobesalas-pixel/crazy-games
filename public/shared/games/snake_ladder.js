@@ -116,12 +116,12 @@ export function applyAction(state, playerId, action, rng) {
 
   const landedBeforeSpecial = target;
 
-  if (LADDERS[target]) {
+  if (eventType !== 'stay' && LADDERS[target]) {
     climbed = { from: target, to: LADDERS[target] };
     target = LADDERS[target];
     eventType = 'ladder';
     detail += ` → Ladder! ${climbed.from}→${climbed.to}`;
-  } else if (SNAKES[target]) {
+  } else if (eventType !== 'stay' && SNAKES[target]) {
     bitten = { from: target, to: SNAKES[target] };
     target = SNAKES[target];
     eventType = 'snake';

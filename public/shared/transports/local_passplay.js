@@ -8,6 +8,7 @@ import { MSG, generateRoomCode, sanitizeName } from '../protocol.js';
 import { getGame } from '../registry.js';
 import { PLAYER_COLORS } from '../games/snake_ladder.js';
 import { chooseBotAction, BOT_NAMES } from '../ai/bots.js';
+import { getSettings } from '../audio.js';
 
 export class LocalPassPlayTransport extends BaseTransport {
   constructor() {
@@ -16,6 +17,7 @@ export class LocalPassPlayTransport extends BaseTransport {
     this.room = null;
     this.playerSeq = 1;
     this._botTimer = null;
+    this._undoStack = [];
   }
 
   async connect() {
@@ -151,6 +153,14 @@ export class LocalPassPlayTransport extends BaseTransport {
       case MSG.SELECT_GAME: {
         if (!this.room) return;
         this._clearBotTimer();
+        if (msg.gameId === 'retro_ppsspp') {
+          this.room.gameId = 'retro_ppsspp';
+          this.room.maxPlayers = 4;
+          this.room.phase = 'lobby';
+          this.room.gameState = null;
+          this._broadcastState();
+          break;
+        }
         const game = getGame(msg.gameId);
         if (!game || game.status !== 'playable') {
           this._error('That game is not playable yet.');
@@ -167,13 +177,24 @@ export class LocalPassPlayTransport extends BaseTransport {
         break;
       }
 
+      case 'RETRO_SELECT_ROM': {
+        if (!this.room) return;
+        this.room.retroFileName = String(msg.fileName || '').slice(0, 120);
+        this.room.retroTitle = String(msg.title || msg.fileName || '').slice(0, 80);
+        this._broadcastState();
+        break;
+      }
+
       case MSG.START_GAME: {
         if (!this.room) return;
         this._clearBotTimer();
         const game = getGame(this.room.gameId);
         if (!game || game.status !== 'playable') return;
         const players = this.room.players.slice(0, game.maxPlayers);
-        this.room.gameState = game.engine.createInitialState(players);
+        const opts = msg.options && typeof msg.options === 'object' ? msg.options : {};
+        this.room.houseOpts = opts;
+        this._undoStack = [];
+        this.room.gameState = game.engine.createInitialState(players, opts);
         this._attachBotFlags(this.room.gameState, players);
         this.room.phase = 'playing';
         this.room.lastEvent = { type: 'start', text: `${game.name} started!` };
@@ -196,11 +217,34 @@ export class LocalPassPlayTransport extends BaseTransport {
           this._error(res.error);
           return;
         }
+        if (this.room.gameId === 'chess' || this.room.gameId === 'dama') {
+          this._undoStack.push(structuredClone(this.room.gameState));
+          if (this._undoStack.length > 20) this._undoStack.shift();
+        }
         this.room.gameState = res.state;
         this._attachBotFlags(this.room.gameState, this.room.players);
         this.room.lastEvent = res.event || null;
         this._broadcastState();
         this._maybeScheduleBotTurn();
+        break;
+      }
+
+      case 'LOCAL_UNDO': {
+        if (!this.room || !this._undoStack.length) {
+          this._error('Nothing to undo yet.');
+          return;
+        }
+        this._clearBotTimer();
+        // Pop back to player's turn (undo bot move + player move if playing vs bot)
+        let prev = this._undoStack.pop();
+        if (this._undoStack.length > 0 && this.room.players.some((p) => p.isBot)) {
+          const maybeMeta = this.room.players.find((p) => p.color === prev.turn || p.id === prev.players?.find((x) => x.color === prev.turn)?.id);
+          if (maybeMeta?.isBot) prev = this._undoStack.pop();
+        }
+        this.room.gameState = prev;
+        this._attachBotFlags(this.room.gameState, this.room.players);
+        this.room.lastEvent = { type: 'undo', text: 'Move undone!' };
+        this._broadcastState();
         break;
       }
 
@@ -211,14 +255,43 @@ export class LocalPassPlayTransport extends BaseTransport {
         const opts =
           this.room.gameId === 'tictactoe' && this.room.gameState
             ? { scores: this.room.gameState.scores, swapStarter: true }
-            : {};
+            : (this.room.houseOpts || {});
         const players = this.room.players.slice(0, game.maxPlayers);
+        this._undoStack = [];
         this.room.gameState = game.engine.createInitialState(players, opts);
         this._attachBotFlags(this.room.gameState, players);
         this.room.phase = 'playing';
         this.room.lastEvent = { type: 'rematch', text: 'Rematch started!' };
         this._broadcastState();
         this._maybeScheduleBotTurn();
+        break;
+      }
+
+      case MSG.CHAT: {
+        if (!this.room) return;
+        const sender = this.room.players[0];
+        this.emit({
+          type: MSG.CHAT_EVENT,
+          fromId: sender?.id || 'p1',
+          fromName: sender?.name || 'Player 1',
+          avatarEmoji: sender?.avatarEmoji || '👑',
+          text: String(msg.text || '').trim().slice(0, 120),
+          ts: Date.now(),
+        });
+        break;
+      }
+
+      case MSG.REACTION: {
+        if (!this.room) return;
+        const sender = this.room.players[0];
+        this.emit({
+          type: MSG.REACTION_EVENT,
+          fromId: sender?.id || 'p1',
+          fromName: sender?.name || 'Player 1',
+          avatarEmoji: sender?.avatarEmoji || '👑',
+          text: String(msg.text || '').slice(0, 14),
+          ts: Date.now(),
+        });
         break;
       }
 
@@ -235,6 +308,15 @@ export class LocalPassPlayTransport extends BaseTransport {
         this._clearBotTimer();
         this.room = null;
         this.emit({ type: MSG.ROOM_STATE, room: null });
+        break;
+      }
+
+      case 'LOCAL_RESTORE_ROOM': {
+        this._clearBotTimer();
+        if (!msg.room) return;
+        this.room = structuredClone(msg.room);
+        this._broadcastState();
+        this._maybeScheduleBotTurn();
         break;
       }
 
@@ -259,11 +341,23 @@ export class LocalPassPlayTransport extends BaseTransport {
     const gs = this.room?.gameState;
     if (!gs) return null;
     let activeId = null;
-    if (this.room.gameId === 'snake_ladder' || this.room.gameId === 'pusoy_dos' || this.room.gameId === 'ludo') {
+    if (this.room.gameId === 'snake_ladder' || this.room.gameId === 'pusoy_dos' || this.room.gameId === 'ludo' || this.room.gameId === 'crazy8s' || this.room.gameId === 'bingo' || this.room.gameId === 'lucky9') {
       activeId = gs.players[gs.currentTurnIndex]?.id;
     } else if (this.room.gameId === 'chess' || this.room.gameId === 'dama') {
       activeId = gs.players.find((p) => p.color === gs.turn)?.id;
-    } else if (this.room.gameId === 'tictactoe') {
+    } else if (
+      this.room.gameId === 'tictactoe' ||
+      this.room.gameId === 'connect4' ||
+      this.room.gameId === 'sungka' ||
+      this.room.gameId === 'battleship' ||
+      this.room.gameId === 'hangman' ||
+      this.room.gameId === 'memory' ||
+      this.room.gameId === 'trivia' ||
+      this.room.gameId === 'emoji_quiz' ||
+      this.room.gameId === 'dots_boxes' ||
+      this.room.gameId === 'sos' ||
+      this.room.gameId === 'reversi'
+    ) {
       activeId = gs.players[gs.turnIndex]?.id;
     }
     return this.room.players.find((p) => p.id === activeId) || null;
@@ -277,7 +371,8 @@ export class LocalPassPlayTransport extends BaseTransport {
     const active = this._resolveActivePlayerMeta();
     if (!active || !active.isBot) return;
 
-    const delay = this.room.gameId === 'chess' || this.room.gameId === 'dama' ? 600 : 520;
+    const baseDelay = getSettings().botSpeedMs || 560;
+    const delay = this.room.gameId === 'chess' || this.room.gameId === 'dama' ? baseDelay + 80 : baseDelay;
     this._botTimer = setTimeout(() => {
       if (!this.room || this.room.phase !== 'playing' || this.room.gameState?.status !== 'playing') return;
       const cur = this._resolveActivePlayerMeta();

@@ -171,7 +171,8 @@ export function acceptWebSocket(req, socket, head) {
     'Upgrade: websocket',
     'Connection: Upgrade',
     `Sec-WebSocket-Accept: ${accept}`,
-    '\r\n',
+    '',
+    '',
   ];
 
   socket.write(headers.join('\r\n'));

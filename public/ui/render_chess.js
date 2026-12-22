@@ -8,6 +8,7 @@ import {
   coordToSquare,
   getLegalMovesForSquare,
 } from '../shared/games/chess.js';
+import { getSettings } from '../shared/audio.js';
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
@@ -167,7 +168,7 @@ export function renderChess(container, ctx) {
   });
 
   container.querySelector('#resignBtn')?.addEventListener('click', () => {
-    if (confirm('Resign this chess match?')) {
+    if (!getSettings().confirmResign || confirm('Resign this chess match?')) {
       selectedSquare = null;
       pendingPromotion = null;
       onAction({ type: 'RESIGN' });

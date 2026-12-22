@@ -7,6 +7,13 @@ import * as chess from '../games/chess.js';
 import * as dama from '../games/dama.js';
 import * as pusoy from '../games/pusoy_dos.js';
 import * as ludo from '../games/ludo.js';
+import * as connect4 from '../games/connect4.js';
+import * as sungka from '../games/sungka.js';
+import * as crazy8s from '../games/crazy8s.js';
+import * as lucky9 from '../games/lucky9.js';
+import * as dotsBoxes from '../games/dots_boxes.js';
+import * as sos from '../games/sos.js';
+import * as reversi from '../games/reversi.js';
 
 export const BOT_LEVELS = [
   { id: 'easy', label: 'Easy', icon: '🌱', desc: 'Relaxed & casual moves' },
@@ -47,6 +54,56 @@ export function chooseBotAction(gameId, state, botPlayerId, level = 'normal') {
 
     case 'ludo':
       return chooseLudo(state, level);
+
+    case 'connect4':
+      return chooseConnect4(state, level);
+
+    case 'sungka':
+      return chooseSungka(state, level);
+
+    case 'crazy8s':
+      return chooseCrazy8s(state, botPlayerId, level);
+
+    case 'bingo':
+      return { type: 'DRAW' };
+
+    case 'lucky9':
+      return chooseLucky9(state, botPlayerId, level);
+
+    case 'trivia': {
+      const q = state.questions?.[state.roundIndex];
+      if (!q) return null;
+      const smart = level === 'hard' ? 0.85 : level === 'normal' ? 0.6 : 0.3;
+      const choice = Math.random() < smart ? q.ans : Math.floor(Math.random() * q.choices.length);
+      return { type: 'ANSWER', choice };
+    }
+
+    case 'emoji_quiz': {
+      const r = state.rounds?.[state.roundIndex];
+      if (!r) return null;
+      const smart = level === 'hard' ? 0.85 : level === 'normal' ? 0.6 : 0.3;
+      const correctIdx = r.choices.indexOf(r.answer);
+      const choice = Math.random() < smart && correctIdx >= 0 ? correctIdx : Math.floor(Math.random() * r.choices.length);
+      return { type: 'ANSWER', choice };
+    }
+
+    case 'dots_boxes':
+      return chooseDotsBoxes(state, level);
+
+    case 'sos':
+      return chooseSos(state, level);
+
+    case 'reversi':
+      return chooseReversi(state, level);
+
+    case 'battleship':
+      return chooseBattleship(state, botPlayerId);
+
+    case 'hangman':
+      return chooseHangman(state);
+
+    case 'memory':
+      return chooseMemory(state);
 
     default:
       return null;
@@ -430,4 +487,244 @@ function chooseLudo(state, level) {
   }
 
   return { type: 'MOVE_TOKEN', tokenIndex: bestIdx };
+}
+
+/* ==================== CONNECT 4 ==================== */
+function evalConnect4(board, myDisc, oppDisc) {
+  let score = 0;
+  // Prefer center column
+  for (let r = 0; r < connect4.ROWS; r++) {
+    if (board[r][3] === myDisc) score += 3;
+    else if (board[r][3] === oppDisc) score -= 3;
+  }
+  const scoreWindow = (w) => {
+    const m = w.filter((x) => x === myDisc).length;
+    const o = w.filter((x) => x === oppDisc).length;
+    const e = w.filter((x) => x === null).length;
+    if (m === 4) return 1000;
+    if (o === 4) return -1000;
+    if (m === 3 && e === 1) return 10;
+    if (m === 2 && e === 2) return 3;
+    if (o === 3 && e === 1) return -12;
+    return 0;
+  };
+  for (let r = 0; r < connect4.ROWS; r++) {
+    for (let c = 0; c <= connect4.COLS - 4; c++) {
+      score += scoreWindow([board[r][c], board[r][c + 1], board[r][c + 2], board[r][c + 3]]);
+    }
+  }
+  for (let c = 0; c < connect4.COLS; c++) {
+    for (let r = 0; r <= connect4.ROWS - 4; r++) {
+      score += scoreWindow([board[r][c], board[r + 1][c], board[r + 2][c], board[r + 3][c]]);
+    }
+  }
+  for (let r = 0; r <= connect4.ROWS - 4; r++) {
+    for (let c = 0; c <= connect4.COLS - 4; c++) {
+      score += scoreWindow([board[r][c], board[r + 1][c + 1], board[r + 2][c + 2], board[r + 3][c + 3]]);
+      score += scoreWindow([board[r + 3][c], board[r + 2][c + 1], board[r + 1][c + 2], board[r][c + 3]]);
+    }
+  }
+  return score;
+}
+
+function c4Minimax(board, depth, alpha, beta, isMax, myDisc, oppDisc) {
+  if (connect4.checkWin(board, myDisc)) return 10000 + depth;
+  if (connect4.checkWin(board, oppDisc)) return -10000 - depth;
+  const cols = connect4.getValidColumns(board);
+  if (depth === 0 || cols.length === 0) return evalConnect4(board, myDisc, oppDisc);
+
+  cols.sort((a, b) => Math.abs(a - 3) - Math.abs(b - 3));
+  let best = isMax ? -Infinity : Infinity;
+  for (const col of cols) {
+    const r = connect4.findDropRow(board, col);
+    board[r][col] = isMax ? myDisc : oppDisc;
+    const val = c4Minimax(board, depth - 1, alpha, beta, !isMax, myDisc, oppDisc);
+    board[r][col] = null;
+    if (isMax) {
+      best = Math.max(best, val);
+      alpha = Math.max(alpha, val);
+    } else {
+      best = Math.min(best, val);
+      beta = Math.min(beta, val);
+    }
+    if (beta <= alpha) break;
+  }
+  return best;
+}
+
+function chooseConnect4(state, level) {
+  const cols = connect4.getValidColumns(state.board);
+  if (cols.length === 0) return null;
+  if (level === 'easy') return { type: 'DROP', col: pickRandom(cols) };
+
+  const myDisc = state.players[state.turnIndex].disc;
+  const oppDisc = myDisc === 'R' ? 'Y' : 'R';
+  const depth = level === 'hard' ? 4 : 2;
+  const board = state.board.map((row) => row.slice());
+
+  let bestScore = -Infinity;
+  let bestCols = [];
+  for (const col of cols) {
+    const r = connect4.findDropRow(board, col);
+    board[r][col] = myDisc;
+    const val = c4Minimax(board, depth - 1, -Infinity, Infinity, false, myDisc, oppDisc);
+    board[r][col] = null;
+    if (val > bestScore) {
+      bestScore = val;
+      bestCols = [col];
+    } else if (val === bestScore) {
+      bestCols.push(col);
+    }
+  }
+  return { type: 'DROP', col: pickRandom(bestCols) };
+}
+
+/* ==================== SUNGKA ==================== */
+function chooseSungka(state, level) {
+  const legal = sungka.getLegalPits(state, state.turnIndex);
+  if (legal.length === 0) return null;
+  if (level === 'easy') return { type: 'SOW', pit: pickRandom(legal) };
+
+  const actor = state.players[state.turnIndex];
+  const oppHead = actor.side === 0 ? sungka.P1_HEAD : sungka.P0_HEAD;
+  let bestPit = legal[0];
+  let bestScore = -Infinity;
+
+  for (const pit of legal) {
+    const res = sungka.applyAction(state, actor.id, { type: 'SOW', pit });
+    if (!res.ok) continue;
+    let score = (res.state.slots[actor.head] - state.slots[actor.head]) * 4;
+    score -= (res.state.slots[oppHead] - state.slots[oppHead]) * 2;
+    if (res.state.turnIndex === state.turnIndex && res.state.status === 'playing') {
+      score += level === 'hard' ? 12 : 6; // extra turn bonus!
+    }
+    if (res.state.status === 'finished' && res.state.winnerId === actor.id) score += 200;
+    score += Math.random() * 0.2;
+    if (score > bestScore) {
+      bestScore = score;
+      bestPit = pit;
+    }
+  }
+  return { type: 'SOW', pit: bestPit };
+}
+
+/* ==================== CRAZY 8s ==================== */
+function chooseCrazy8s(state, botPlayerId, level) {
+  const hand = state.hands?.[botPlayerId] || [];
+  const top = state.discard[state.discard.length - 1];
+  const playable = hand.filter((c) => crazy8s.canPlayCard(c, top, state.activeColor));
+  if (playable.length === 0) return { type: 'DRAW' };
+
+  const colorCounts = { red: 0, blue: 0, green: 0, yellow: 0 };
+  hand.forEach((c) => {
+    if (colorCounts[c.color] !== undefined) colorCounts[c.color] += 1;
+  });
+  const bestColor = Object.entries(colorCounts).sort((a, b) => b[1] - a[1])[0][0];
+
+  if (level === 'easy') {
+    const c = pickRandom(playable);
+    return { type: 'PLAY', cardId: c.id, chosenColor: bestColor };
+  }
+
+  // Prefer action cards & non-wild matches; save Wild 8 for when needed on Hard
+  const sorted = playable.slice().sort((a, b) => {
+    const rank = (c) => {
+      if (c.color === 'wild') return level === 'hard' ? -10 : 1;
+      if (c.value === '+2') return 9;
+      if (c.value === 'SKIP' || c.value === 'REV') return 7;
+      return 3;
+    };
+    return rank(b) - rank(a);
+  });
+  const chosen = sorted[0];
+  return { type: 'PLAY', cardId: chosen.id, chosenColor: bestColor };
+}
+
+/* ==================== BATTLESHIP / HANGMAN / MEMORY ==================== */
+function chooseBattleship(state, botPlayerId) {
+  const shots = state.shots?.[botPlayerId] || {};
+  const open = [];
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      if (!shots[`${r},${c}`]) open.push({ r, c });
+    }
+  }
+  if (!open.length) return null;
+  const pick = pickRandom(open);
+  return { type: 'FIRE', r: pick.r, c: pick.c };
+}
+
+function chooseHangman(state) {
+  const guessed = new Set(state.guessed || []);
+  const common = 'AEIOULNRSTBCDGHKMPY'.split('').filter((ch) => !guessed.has(ch));
+  const fallback = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter((ch) => !guessed.has(ch));
+  const pool = common.length ? common : fallback;
+  return pool.length ? { type: 'GUESS', letter: pickRandom(pool) } : null;
+}
+
+function chooseMemory(state) {
+  const avail = (state.deck || [])
+    .filter((c) => !c.matched && !(state.flipped || []).includes(c.idx))
+    .map((c) => c.idx);
+  return avail.length ? { type: 'FLIP', index: pickRandom(avail) } : null;
+}
+
+function chooseLucky9(state, botPlayerId, level) {
+  const hand = state.hands?.[botPlayerId] || [];
+  const sc = lucky9.scoreHand(hand);
+  if (hand.length >= 3) return { type: 'STAND' };
+  const threshold = level === 'easy' ? 4 : 5;
+  return sc <= threshold ? { type: 'HIT' } : { type: 'STAND' };
+}
+
+function chooseDotsBoxes(state, level) {
+  const edges = dotsBoxes.getAvailableEdges(state);
+  if (!edges.length) return null;
+  if (level !== 'easy') {
+    for (const e of edges) {
+      const res = dotsBoxes.applyAction(state, state.players[state.turnIndex].id, { type: 'DRAW_EDGE', ...e });
+      if (res.ok && res.state.lastClaimed?.length > 0) return { type: 'DRAW_EDGE', ...e };
+    }
+  }
+  const pick = pickRandom(edges);
+  return { type: 'DRAW_EDGE', ...pick };
+}
+
+function chooseSos(state, level) {
+  const empties = [];
+  for (let r = 0; r < sos.SOS_SIZE; r++) {
+    for (let c = 0; c < sos.SOS_SIZE; c++) {
+      if (!state.board[r][c]) empties.push([r, c]);
+    }
+  }
+  if (!empties.length) return null;
+  const actorId = state.players[state.turnIndex].id;
+  if (level !== 'easy') {
+    for (const [r, c] of empties) {
+      for (const letter of ['S', 'O']) {
+        const res = sos.applyAction(state, actorId, { type: 'PLACE_SOS', r, c, letter });
+        if (res.ok && res.state.lastLines?.length > 0) {
+          return { type: 'PLACE_SOS', r, c, letter };
+        }
+      }
+    }
+  }
+  const [r, c] = pickRandom(empties);
+  return { type: 'PLACE_SOS', r, c, letter: Math.random() < 0.5 ? 'S' : 'O' };
+}
+
+function chooseReversi(state, level) {
+  const actor = state.players[state.turnIndex];
+  const moves = reversi.getLegalMoves(state.board, actor.disc);
+  if (!moves.length) return null;
+  if (level === 'easy') {
+    const m = pickRandom(moves);
+    return { type: 'PLACE_REV', r: m.r, c: m.c };
+  }
+  const scored = moves.map((m) => {
+    const isCorner = (m.r === 0 || m.r === 7) && (m.c === 0 || m.c === 7);
+    const isEdge = m.r === 0 || m.r === 7 || m.c === 0 || m.c === 7;
+    return { m, s: m.flips.length + (level === 'hard' && isCorner ? 10 : isEdge ? 2 : 0) };
+  }).sort((a, b) => b.s - a.s);
+  return { type: 'PLACE_REV', r: scored[0].m.r, c: scored[0].m.c };
 }

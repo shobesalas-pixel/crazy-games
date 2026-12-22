@@ -7,21 +7,44 @@ import * as chess from '../public/shared/games/chess.js';
 import * as dama from '../public/shared/games/dama.js';
 import * as pusoy from '../public/shared/games/pusoy_dos.js';
 import * as ludo from '../public/shared/games/ludo.js';
+import * as connect4 from '../public/shared/games/connect4.js';
+import * as sungka from '../public/shared/games/sungka.js';
+import * as crazy8s from '../public/shared/games/crazy8s.js';
 import * as ttt from '../public/shared/games/tictactoe.js';
+import * as bingo from '../public/shared/games/bingo.js';
+import * as battleship from '../public/shared/games/battleship.js';
+import * as hangman from '../public/shared/games/hangman.js';
+import * as memory from '../public/shared/games/memory.js';
+import * as lucky9 from '../public/shared/games/lucky9.js';
+import * as trivia from '../public/shared/games/trivia.js';
+import * as emojiQuiz from '../public/shared/games/emoji_quiz.js';
+import * as dotsBoxes from '../public/shared/games/dots_boxes.js';
+import * as sos from '../public/shared/games/sos.js';
+import * as reversi from '../public/shared/games/reversi.js';
+import { createGauntlet, recordGauntletWinner } from '../public/shared/gauntlet.js';
+import { buyShopItem, isItemUnlocked } from '../public/shared/shop.js';
+import { CHESS_PUZZLES } from '../public/shared/chess_puzzles.js';
+import { compareSemver } from '../public/shared/updater.js';
+import { createTournament, advanceWinner, TOURNAMENT_GAMES } from '../public/shared/tournament.js';
 import { chooseBotAction } from '../public/shared/ai/bots.js';
+import { renderQrSvg } from '../public/shared/qr.js';
+import { evaluateBadges } from '../public/shared/achievements.js';
 
 test('Registry auto-detects engine profiles for every game', () => {
   const all = getGameList();
-  assert.ok(all.length >= 6);
+  assert.ok(all.length >= 9);
   const playable = getPlayableGames();
   assert.deepEqual(
     playable.map((g) => g.id).sort(),
-    ['chess', 'dama', 'ludo', 'pusoy_dos', 'snake_ladder', 'tictactoe']
+    ['battleship', 'bingo', 'chess', 'connect4', 'crazy8s', 'dama', 'dots_boxes', 'emoji_quiz', 'hangman', 'lucky9', 'ludo', 'memory', 'pusoy_dos', 'reversi', 'snake_ladder', 'sos', 'sungka', 'tictactoe', 'trivia']
   );
   assert.equal(detectEngineProfile('snake_ladder').id, '2d-board');
   assert.equal(detectEngineProfile('ludo').id, '2d-board');
+  assert.equal(detectEngineProfile('sungka').id, '2d-board');
+  assert.equal(detectEngineProfile('connect4').id, '2d-board');
   assert.equal(detectEngineProfile('dama').id, '2d-board');
   assert.equal(detectEngineProfile('pusoy_dos').id, 'card-table');
+  assert.equal(detectEngineProfile('crazy8s').id, 'card-table');
   assert.equal(detectEngineProfile('pusoy_dos').available, true);
   assert.equal(detectEngineProfile('dice_3d').id, '3d-scene');
 });
@@ -317,4 +340,245 @@ test('AI Bots (Easy / Normal / Hard) return valid legal actions across all 6 gam
   // Snake & Ladder bot rolls
   const s = snl.createInitialState([{ id: 'p1', name: 'Bot1' }, { id: 'p2', name: 'Bot2' }]);
   assert.deepEqual(chooseBotAction('snake_ladder', s, 'p1', 'normal'), { type: 'ROLL_DICE' });
+
+  // Connect 4 Hard blocks immediate horizontal win on col 3
+  let c4 = connect4.createInitialState([{ id: 'h', name: 'You' }, { id: 'b', name: 'Bot' }]);
+  c4 = connect4.applyAction(c4, 'h', { type: 'DROP', col: 0 }).state;
+  c4 = connect4.applyAction(c4, 'b', { type: 'DROP', col: 6 }).state;
+  c4 = connect4.applyAction(c4, 'h', { type: 'DROP', col: 1 }).state;
+  c4 = connect4.applyAction(c4, 'b', { type: 'DROP', col: 6 }).state;
+  c4 = connect4.applyAction(c4, 'h', { type: 'DROP', col: 2 }).state;
+  const c4Block = chooseBotAction('connect4', c4, 'b', 'hard');
+  assert.equal(c4Block.col, 3); // Blocks Red's winning horizontal 4-in-a-row!
+  assert.equal(connect4.applyAction(c4, 'b', c4Block).ok, true);
+
+  // Sungka Hard picks extra-turn pit (pit 0 with 7 shells lands in head 7!)
+  const sg = sungka.createInitialState([{ id: 'p1', name: 'Bot1' }, { id: 'p2', name: 'Bot2' }]);
+  const sgAct = chooseBotAction('sungka', sg, 'p1', 'hard');
+  assert.equal(sgAct.pit, 0);
+  const sgRes = sungka.applyAction(sg, 'p1', sgAct);
+  assert.equal(sgRes.ok, true);
+  assert.equal(sgRes.state.turnIndex, 0); // landed in own Ulo -> extra turn!
+
+  // Crazy 8s Hard plays valid action or draws
+  const c8 = crazy8s.createInitialState([{ id: 'p1', name: 'Bot1' }, { id: 'p2', name: 'Bot2' }]);
+  const c8Act = chooseBotAction('crazy8s', c8, 'p1', 'hard');
+  assert.equal(crazy8s.applyAction(c8, 'p1', c8Act).ok, true);
+});
+
+test('Connect 4, Sungka capture (Sunog), Crazy 8s private hands, QR SVG & Badges', () => {
+  // Connect 4 horizontal win
+  let c4 = connect4.createInitialState([{ id: 'p1', name: 'R' }, { id: 'p2', name: 'Y' }]);
+  c4 = connect4.applyAction(c4, 'p1', { type: 'DROP', col: 0 }).state;
+  c4 = connect4.applyAction(c4, 'p2', { type: 'DROP', col: 0 }).state;
+  c4 = connect4.applyAction(c4, 'p1', { type: 'DROP', col: 1 }).state;
+  c4 = connect4.applyAction(c4, 'p2', { type: 'DROP', col: 1 }).state;
+  c4 = connect4.applyAction(c4, 'p1', { type: 'DROP', col: 2 }).state;
+  c4 = connect4.applyAction(c4, 'p2', { type: 'DROP', col: 2 }).state;
+  const win = connect4.applyAction(c4, 'p1', { type: 'DROP', col: 3 });
+  assert.equal(win.state.status, 'finished');
+  assert.equal(win.state.winnerId, 'p1');
+
+  // Sungka Sunog capture
+  const sg = sungka.createInitialState([{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }]);
+  sg.slots[0] = 2;
+  sg.slots[2] = 0; // empty pit on P0 side
+  sg.slots[12] = 5; // opposite pit (14 - 2 = 12)
+  const cap = sungka.applyAction(sg, 'p1', { type: 'SOW', pit: 0 });
+  assert.equal(cap.ok, true);
+  assert.equal(cap.state.slots[7], 6); // 5 opposite + 1 landing shell!
+  assert.equal(cap.state.slots[12], 0);
+
+  // Crazy 8s sanitization & Wild 8
+  const c8 = crazy8s.createInitialState([{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }]);
+  const view = crazy8s.sanitizeStateForPlayer(c8, 'p1');
+  assert.equal(view.hands, undefined);
+  assert.equal(view.deck, undefined);
+  assert.equal(view.myHand.length, 7);
+
+  // QR SVG generator
+  const svg = renderQrSvg('http://10.0.0.3:3000/?room=ABCD', 132);
+  assert.match(svg, /^<svg /);
+  assert.match(svg, /<rect /);
+
+  // Badges unlock
+  const badges = evaluateBadges({ played: 5, wins: 3, bestStreak: 3, byGame: { dama: { played: 2, wins: 1 }, pusoy_dos: { played: 2, wins: 1 }, ludo: { played: 1, wins: 1 } } });
+  assert.equal(badges.find((b) => b.id === 'first_win').unlocked, true);
+  assert.equal(badges.find((b) => b.id === 'streak_3').unlocked, true);
+  assert.equal(badges.find((b) => b.id === 'card_shark').unlocked, true);
+  assert.equal(badges.find((b) => b.id === 'dama_master').unlocked, true);
+  assert.equal(badges.find((b) => b.id === 'explorer_3').unlocked, true);
+});
+
+test('Barkada Party Edition: Bingo, Battleship, Hangman, Memory, Tournament & House Rules', () => {
+  // 1. Pinoy Bingo: draw until someone wins
+  let bg = bingo.createInitialState([{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }]);
+  let draws = 0;
+  while (bg.status === 'playing' && draws < 75) {
+    const actor = bg.players[bg.currentTurnIndex].id;
+    const r = bingo.applyAction(bg, actor, { type: 'DRAW' });
+    assert.equal(r.ok, true);
+    bg = r.state;
+    draws += 1;
+  }
+  assert.equal(bg.status, 'finished');
+  assert.ok(bg.winnerId === 'p1' || bg.winnerId === 'p2');
+  assert.equal(bg.winningCells.length, 5);
+
+  // 2. Battleship: enemy un-sunk fleet is hidden, hit & sink works
+  let bs = battleship.createInitialState([{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }]);
+  const view1 = battleship.sanitizeStateForPlayer(bs, 'p1');
+  assert.equal(view1.fleets.p2.every((s) => s.cells.length === 0), true);
+  assert.equal(view1.fleets.p1.every((s) => s.cells.length === s.size), true);
+  const subCell = bs.fleets.p2[3].cells[0];
+  const [sr, sc] = subCell.split(',').map(Number);
+  const fireRes = battleship.applyAction(bs, 'p1', { type: 'FIRE', r: sr, c: sc });
+  assert.equal(fireRes.ok, true);
+  assert.equal(fireRes.state.shots.p1[subCell], 'hit');
+
+  // 3. Hangman: hit keeps turn, miss passes turn, full solve wins
+  let hm = hangman.createInitialState(
+    [{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }],
+    { wordEntry: { word: 'ADOBO', cat: 'Pagkain', hint: 'Classic dish' } }
+  );
+  hm = hangman.applyAction(hm, 'p1', { type: 'GUESS', letter: 'A' }).state;
+  assert.equal(hm.turnIndex, 0);
+  hm = hangman.applyAction(hm, 'p1', { type: 'GUESS', letter: 'Z' }).state;
+  assert.equal(hm.turnIndex, 1);
+  hm = hangman.applyAction(hm, 'p2', { type: 'GUESS', letter: 'D' }).state;
+  hm = hangman.applyAction(hm, 'p2', { type: 'GUESS', letter: 'O' }).state;
+  const hmWin = hangman.applyAction(hm, 'p2', { type: 'GUESS', letter: 'B' });
+  assert.equal(hmWin.state.status, 'finished');
+  assert.equal(hmWin.state.winnerId, 'p2');
+
+  // 4. Memory Match: matching pair increments score & keeps turn
+  let mm = memory.createInitialState([{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }]);
+  const firstEmoji = mm.deck[0].emoji;
+  const pairIdx = mm.deck.findIndex((c, i) => i > 0 && c.emoji === firstEmoji);
+  mm = memory.applyAction(mm, 'p1', { type: 'FLIP', index: 0 }).state;
+  mm = memory.applyAction(mm, 'p1', { type: 'FLIP', index: pairIdx }).state;
+  assert.equal(mm.players[0].score, 1);
+  assert.equal(mm.turnIndex, 0);
+
+  // 5. Tournament Bracket (4P & 8P)
+  assert.equal(TOURNAMENT_GAMES.includes('chess'), true);
+  let t4 = createTournament('chess', ['A', 'B', 'C', 'D'], 4);
+  t4 = advanceWinner(t4, 0, 0, 'A');
+  t4 = advanceWinner(t4, 0, 1, 'D');
+  t4 = advanceWinner(t4, 1, 0, 'D');
+  assert.equal(t4.champion, 'D');
+
+  let t8 = createTournament('dama', ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8'], 8);
+  assert.equal(t8.rounds.length, 3);
+  t8 = advanceWinner(t8, 0, 0, 'P1');
+  assert.equal(t8.rounds[1].matches[0].p1, 'P1');
+
+  // 6. House Rules: Snake & Ladder exactBounce=false / bonusOnSix=false & Crazy 8s stackPlusTwo
+  let snlStay = snl.createInitialState([{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }], { exactBounce: false, bonusOnSix: false });
+  snlStay.players[0].position = 98;
+  const stayRes = snl.applyAction(snlStay, 'p1', { type: 'ROLL_DICE', _testRoll: 5 });
+  assert.equal(stayRes.state.players[0].position, 98);
+  snlStay.players[0].position = 1;
+  const noBonus = snl.applyAction(snlStay, 'p1', { type: 'ROLL_DICE', _testRoll: 6 });
+  assert.equal(noBonus.state.currentTurnIndex, 1);
+
+  let c8Stack = crazy8s.createInitialState([{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }], { stackPlusTwo: true });
+  c8Stack.discard = [{ id: 'top', color: 'red', value: '3' }];
+  c8Stack.activeColor = 'red';
+  c8Stack.hands.p1 = [{ id: 'plusA', color: 'red', value: '+2' }, { id: 'keep1', color: 'blue', value: '4' }];
+  c8Stack.hands.p2 = [{ id: 'plusB', color: 'blue', value: '+2' }, { id: 'keep2', color: 'green', value: '5' }];
+  c8Stack = crazy8s.applyAction(c8Stack, 'p1', { type: 'PLAY', cardId: 'plusA' }).state;
+  assert.equal(c8Stack.pendingDrawCount, 2);
+  c8Stack = crazy8s.applyAction(c8Stack, 'p2', { type: 'PLAY', cardId: 'plusB' }).state;
+  assert.equal(c8Stack.pendingDrawCount, 4);
+  const draw4 = crazy8s.applyAction(c8Stack, 'p1', { type: 'DRAW' });
+  assert.equal(draw4.state.pendingDrawCount, 0);
+  assert.equal(draw4.state.hands.p1.length, 5); // 1 kept + 4 drawn
+});
+
+test('Ultimate Party Edition: 6 new games, Bingo patterns, Custom Hangman, Shop & Gauntlet', () => {
+  // Lucky 9: private hands + hit/stand showdown
+  let l9 = lucky9.createInitialState([{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }]);
+  const lv = lucky9.sanitizeStateForPlayer(l9, 'p1');
+  assert.equal(lv.hands, undefined);
+  assert.equal(lv.myHand.length, 2);
+  l9 = lucky9.applyAction(l9, 'p1', { type: 'STAND' }).state;
+  const l9End = lucky9.applyAction(l9, 'p2', { type: 'HIT' });
+  assert.equal(l9End.ok, true);
+  assert.equal(l9End.state.status, 'finished');
+  assert.equal(l9End.state.hands.p2.length, 3);
+
+  // Trivia: correct answer + streak bonus
+  let tr = trivia.createInitialState([{ id: 'p1', name: 'A' }]);
+  const q0 = tr.questions[0];
+  tr = trivia.applyAction(tr, 'p1', { type: 'ANSWER', choice: q0.ans }).state;
+  assert.equal(tr.players[0].score, 10);
+  const q1 = tr.questions[1];
+  tr = trivia.applyAction(tr, 'p1', { type: 'ANSWER', choice: q1.ans }).state;
+  assert.equal(tr.players[0].score, 25); // +10 +5 streak bonus!
+
+  // Emoji Quiz: answer scores +10
+  let eq = emojiQuiz.createInitialState([{ id: 'p1', name: 'A' }]);
+  const r0 = eq.rounds[0];
+  eq = emojiQuiz.applyAction(eq, 'p1', { type: 'ANSWER', choice: r0.choices.indexOf(r0.answer) }).state;
+  assert.equal(eq.players[0].score, 10);
+
+  // Dots & Boxes: closing 4th edge awards +1 & keeps turn
+  let db = dotsBoxes.createInitialState([{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }]);
+  db = dotsBoxes.applyAction(db, 'p1', { type: 'DRAW_EDGE', orient: 'h', r: 0, c: 0 }).state;
+  db = dotsBoxes.applyAction(db, 'p2', { type: 'DRAW_EDGE', orient: 'h', r: 1, c: 0 }).state;
+  db = dotsBoxes.applyAction(db, 'p1', { type: 'DRAW_EDGE', orient: 'v', r: 0, c: 0 }).state;
+  const dbScore = dotsBoxes.applyAction(db, 'p2', { type: 'DRAW_EDGE', orient: 'v', r: 0, c: 1 });
+  assert.equal(dbScore.state.players[1].score, 1);
+  assert.equal(dbScore.state.turnIndex, 1);
+
+  // SOS: forming S-O-S scores +1 & keeps turn
+  let sg = sos.createInitialState([{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }]);
+  sg = sos.applyAction(sg, 'p1', { type: 'PLACE_SOS', r: 0, c: 0, letter: 'S' }).state;
+  sg = sos.applyAction(sg, 'p2', { type: 'PLACE_SOS', r: 0, c: 1, letter: 'O' }).state;
+  const sgWin = sos.applyAction(sg, 'p1', { type: 'PLACE_SOS', r: 0, c: 2, letter: 'S' });
+  assert.equal(sgWin.state.players[0].score, 1);
+  assert.equal(sgWin.state.turnIndex, 0);
+
+  // Reversi: opening legal move flips opponent disc
+  let rv = reversi.createInitialState([{ id: 'p1', name: 'B' }, { id: 'p2', name: 'W' }]);
+  const leg = reversi.getLegalMoves(rv.board, 'b');
+  assert.ok(leg.length === 4);
+  rv = reversi.applyAction(rv, 'p1', { type: 'PLACE_REV', r: leg[0].r, c: leg[0].c }).state;
+  assert.equal(rv.counts.b, 4);
+  assert.equal(rv.counts.w, 1);
+
+  // Bingo 4 Corners pattern
+  const card = bingo.generateCard();
+  [0, 4, 20, 24].forEach((i) => { card[i].marked = true; });
+  assert.deepEqual(bingo.checkBingoWin(card, 'four_corners'), [0, 4, 20, 24]);
+
+  // Custom Word Hangman
+  const hmC = hangman.createInitialState([{ id: 'p1', name: 'A' }], { hangmanCustomWord: 'kakanin' });
+  assert.equal(hmC.word, 'KAKANIN');
+  assert.equal(hmC.category, 'Custom Word');
+
+  // Virtual Coins Shop
+  const prof = { coins: 100, unlockedItems: [] };
+  const buyFail = buyShopItem(prof, 'frame_diamond');
+  assert.equal(buyFail.ok, false);
+  const buyOk = buyShopItem(prof, 'frame_neon');
+  assert.equal(buyOk.ok, true);
+  assert.equal(buyOk.profile.coins, 40);
+  assert.equal(isItemUnlocked(buyOk.profile, 'frame_neon'), true);
+
+  // Barkada Gauntlet
+  let gt = createGauntlet(3, ['RDL', 'Juan']);
+  gt = recordGauntletWinner(gt, 'RDL');
+  gt = recordGauntletWinner(gt, 'Juan');
+  gt = recordGauntletWinner(gt, 'RDL');
+  assert.equal(gt.champion, 'RDL');
+
+  // Daily Chess Puzzles sanity
+  assert.ok(CHESS_PUZZLES.length >= 3);
+
+  // In-App Update Checker semver comparison
+  assert.equal(compareSemver('1.0.1', '1.0.0'), 1);
+  assert.equal(compareSemver('v1.2.0', '1.10.0'), -1);
+  assert.equal(compareSemver('1.0.0', 'v1.0.0'), 0);
 });

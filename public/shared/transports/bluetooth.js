@@ -55,8 +55,8 @@ export class BluetoothTransport extends BaseTransport {
     if (this.role === 'host') {
       this.clientId = 'host_phone';
       this.embeddedHost = new EmbeddedP2PHost(
-        (_peerId, obj) => {
-          this.plugin.sendPayload({ mode: 'bluetooth', data: JSON.stringify(obj) });
+        (peerId, obj) => {
+          this.plugin.sendPayload({ mode: 'bluetooth', peerId, data: JSON.stringify(obj) });
         },
         (evt) => this.emit(evt)
       );

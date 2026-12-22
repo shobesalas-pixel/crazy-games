@@ -3,8 +3,39 @@
  */
 
 import { LADDERS, SNAKES } from '../shared/games/snake_ladder.js';
+import { playHop, playLadder, playSnake } from '../shared/audio.js';
 
 const DIE_FACES = ['🎲', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+let lastSnlAnimSeq = 0;
+let snlAnimTimers = [];
+
+export function resetSnakeLadderAnim() {
+  snlAnimTimers.forEach((id) => clearTimeout(id));
+  snlAnimTimers = [];
+  lastSnlAnimSeq = 0;
+}
+
+function clearSnlTimers() {
+  snlAnimTimers.forEach((id) => clearTimeout(id));
+  snlAnimTimers = [];
+}
+
+function buildSnlSteps(ev) {
+  const steps = [];
+  const start = Math.max(0, ev.from || 0);
+  const dice = ev.dice || 0;
+  if (ev.bounced) {
+    // Walk up to 100 then bounce back!
+    for (let s = start + 1; s <= 100; s++) steps.push({ pos: s, mode: 'hop' });
+    for (let s = 99; s >= ev.landedBeforeSpecial; s--) steps.push({ pos: s, mode: 'bounce' });
+  } else if (ev.type === 'stay') {
+    steps.push({ pos: start, mode: 'stay' });
+  } else {
+    const end = ev.landedBeforeSpecial;
+    for (let s = start + 1; s <= end; s++) steps.push({ pos: s, mode: 'hop' });
+  }
+  return steps;
+}
 
 function cellToRowCol(num) {
   const zero = num - 1;
@@ -105,14 +136,27 @@ export function renderSnakeLadder(container, ctx) {
   }
 
   // Group tokens sharing the same square so they don't hide each other
+  const ev = gameState.lastEvent;
+  const shouldAnimate = Boolean(ev && ev.seq && ev.seq !== lastSnlAnimSeq && gameState.rollSeq > 0);
+  if (shouldAnimate) {
+    lastSnlAnimSeq = ev.seq;
+    clearSnlTimers();
+  }
+  if (gameState.rollSeq === 0) {
+    lastSnlAnimSeq = 0;
+    clearSnlTimers();
+  }
+
+  const animPlayerId = shouldAnimate ? ev.playerId : null;
   const groups = new Map();
   const offBoard = [];
   gameState.players.forEach((p, idx) => {
-    if (p.position <= 0) {
+    const drawPos = p.id === animPlayerId ? (ev.from || 0) : p.position;
+    if (drawPos <= 0) {
       offBoard.push({ p, idx });
     } else {
-      if (!groups.has(p.position)) groups.set(p.position, []);
-      groups.get(p.position).push({ p, idx });
+      if (!groups.has(drawPos)) groups.set(drawPos, []);
+      groups.get(drawPos).push({ p, idx });
     }
   });
 
@@ -124,8 +168,17 @@ export function renderSnakeLadder(container, ctx) {
     const center = cellCenterPct(pos);
     list.forEach(({ p, idx }, subIdx) => {
       const [ox, oy] = list.length === 1 ? [0, 0] : offsets[subIdx % offsets.length];
-      tokensHtml += `<div class="snl-token" style="left:${(center.x + ox).toFixed(2)}%;top:${(center.y + oy).toFixed(2)}%;background:${p.color}" title="${p.name} (#${pos})">${idx + 1}</div>`;
+      tokensHtml += `<div class="snl-token" data-snl-tok="${p.id}" style="left:${(center.x + ox).toFixed(2)}%;top:${(center.y + oy).toFixed(2)}%;background:${p.color}" title="${p.name} (#${pos})">${idx + 1}</div>`;
     });
+  }
+  // Ensure animating player who started at 0 still has a movable DOM token
+  if (animPlayerId && (ev.from || 0) <= 0) {
+    const pIdx = gameState.players.findIndex((p) => p.id === animPlayerId);
+    const p = gameState.players[pIdx];
+    const startPt = cellCenterPct(1);
+    if (p) {
+      tokensHtml += `<div class="snl-token" data-snl-tok="${p.id}" style="left:${startPt.x.toFixed(2)}%;top:${(startPt.y + 6).toFixed(2)}%;background:${p.color};opacity:0.9;" title="${p.name}">${pIdx + 1}</div>`;
+    }
   }
 
   const bannerClass = winner ? 'turn-banner win' : 'turn-banner';
@@ -141,10 +194,11 @@ export function renderSnakeLadder(container, ctx) {
 
     <div class="game-layout" style="margin-top:12px;">
       <div class="board-wrap">
-        <div class="snl-board">
+        <div class="snl-board" id="snlBoard">
           <div class="snl-grid">${cellsHtml}</div>
           ${OVERLAY_SVG}
           <div class="snl-tokens">${tokensHtml}</div>
+          <div class="snl-fx-badge hidden" id="snlFxBadge"></div>
         </div>
         ${offBoard.length > 0 ? `
           <div class="staging-tray">
@@ -197,5 +251,77 @@ export function renderSnakeLadder(container, ctx) {
       if (dieEl) dieEl.classList.add('rolling');
       onAction({ type: 'ROLL_DICE' });
     });
+  }
+
+  // Run smooth step-by-step hop, ladder climb & snake bite animations!
+  if (shouldAnimate && ev) {
+    const tok = container.querySelector(`[data-snl-tok="${ev.playerId}"]`);
+    const dieEl = container.querySelector('#snlDie');
+    const boardEl = container.querySelector('#snlBoard');
+    const fxBadge = container.querySelector('#snlFxBadge');
+
+    if (dieEl) {
+      dieEl.classList.remove('rolling');
+      void dieEl.offsetWidth;
+      dieEl.classList.add('rolling');
+    }
+
+    const showFx = (text, kind) => {
+      if (!fxBadge) return;
+      fxBadge.textContent = text;
+      fxBadge.className = `snl-fx-badge ${kind}`;
+    };
+
+    const moveTokTo = (pos, cls) => {
+      if (!tok || pos < 1 || pos > 100) return;
+      const pt = cellCenterPct(pos);
+      tok.classList.remove('hop', 'climb', 'bitten');
+      void tok.offsetWidth;
+      tok.style.left = `${pt.x.toFixed(2)}%`;
+      tok.style.top = `${pt.y.toFixed(2)}%`;
+      if (cls) tok.classList.add(cls);
+    };
+
+    const steps = buildSnlSteps(ev);
+    let delay = 140;
+    steps.forEach((st) => {
+      snlAnimTimers.push(setTimeout(() => {
+        moveTokTo(st.pos, 'hop');
+        if (st.mode === 'bounce') showFx(`↩ Bounce #${st.pos}`, 'warn');
+        playHop();
+      }, delay));
+      delay += 210;
+    });
+
+    if (ev.climbed) {
+      snlAnimTimers.push(setTimeout(() => {
+        showFx(`🪜 Ladder! ${ev.climbed.from} → ${ev.climbed.to}`, 'ladder');
+        playLadder();
+        if (tok) {
+          tok.style.transition = 'left 0.65s cubic-bezier(0.22,1,0.36,1), top 0.65s cubic-bezier(0.22,1,0.36,1)';
+          moveTokTo(ev.climbed.to, 'climb');
+        }
+      }, delay + 100));
+      delay += 820;
+    } else if (ev.bitten) {
+      snlAnimTimers.push(setTimeout(() => {
+        showFx(`🐍 Snake Bite! ${ev.bitten.from} → ${ev.bitten.to}`, 'snake');
+        boardEl?.classList.add('snl-shake');
+        playSnake();
+        if (tok) {
+          tok.style.transition = 'left 0.65s ease-in, top 0.65s ease-in';
+          moveTokTo(ev.bitten.to, 'bitten');
+        }
+      }, delay + 100));
+      snlAnimTimers.push(setTimeout(() => boardEl?.classList.remove('snl-shake'), delay + 520));
+      delay += 820;
+    } else if (ev.extraTurn) {
+      snlAnimTimers.push(setTimeout(() => showFx('🎲 Rolled 6! Bonus Turn!', 'ladder'), delay));
+    }
+
+    snlAnimTimers.push(setTimeout(() => {
+      if (fxBadge) fxBadge.classList.add('hidden');
+      if (tok) tok.style.transition = '';
+    }, delay + 950));
   }
 }
