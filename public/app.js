@@ -1260,9 +1260,10 @@ function renderSettingsModal() {
     `;
   } else if (page === 'share') {
     const shareUrl = state.apkDownloadUrl || state.lanInfo?.lanUrls?.[0]?.url || location.origin;
+    const qrTarget = shareUrl.length <= 76 ? shareUrl : RELEASES_PAGE_URL;
     bodyHtml = `
       <div style="display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;">
-        <div>${renderQrSvg(shareUrl, 164)}</div>
+        <div>${renderQrSvg(qrTarget, 164)}</div>
         <div style="font-size:12.5px;color:var(--muted);">Scan with any phone camera to open or download <strong>Crazy Games</strong>!</div>
         <div class="lan-url">${shareUrl}</div>
         <button type="button" id="shareCopyBtn" class="btn btn-primary btn-sm" style="width:100%;">📋 Copy Share Link</button>
