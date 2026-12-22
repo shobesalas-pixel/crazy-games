@@ -83,6 +83,10 @@ public class LocalTransportPlugin extends Plugin {
     private final Map<String, BluetoothSocket> btSocketByPeer = Collections.synchronizedMap(new HashMap<>());
     private volatile BluetoothServerSocket btServerSocket;
     private EmbeddedHttpHostServer embeddedHttpServer;
+    private volatile boolean udpScanning = false;
+    private java.net.DatagramSocket udpListenSocket;
+    private volatile String hostMetaJson = null;
+    private volatile boolean udpBeaconRunning = false;
     private final ExecutorService executor = Executors.newCachedThreadPool();
 
     private ConnectionsClient getNearby() {
@@ -136,11 +140,13 @@ public class LocalTransportPlugin extends Plugin {
     private final EndpointDiscoveryCallback endpointDiscoveryCallback = new EndpointDiscoveryCallback() {
         @Override
         public void onEndpointFound(@NonNull String endpointId, @NonNull DiscoveredEndpointInfo info) {
-            getNearby().requestConnection(
-                Build.MODEL != null ? Build.MODEL : "CrazyGames Player",
-                endpointId,
-                connectionLifecycleCallback
-            );
+            JSObject ret = new JSObject();
+            ret.put("id", endpointId);
+            ret.put("name", info.getEndpointName());
+            ret.put("mode", "nearby");
+            ret.put("gameName", "Nearby Host");
+            ret.put("avatarEmoji", "📡");
+            notifyListeners("radar_peer", ret);
         }
 
         @Override
@@ -148,6 +154,172 @@ public class LocalTransportPlugin extends Plugin {
             emitStatus("nearby", "endpoint_lost", endpointId);
         }
     };
+
+    @PluginMethod
+    public void connectNearbyEndpoint(PluginCall call) {
+        String endpointId = call.getString("endpointId", "");
+        String nickname = call.getString("nickname", Build.MODEL != null ? Build.MODEL : "CrazyGames");
+        if (endpointId == null || endpointId.isEmpty()) {
+            call.reject("Missing endpointId.");
+            return;
+        }
+        getNearby().requestConnection(nickname, endpointId, connectionLifecycleCallback)
+            .addOnSuccessListener(unused -> {
+                JSObject res = new JSObject();
+                res.put("ok", true);
+                call.resolve(res);
+            })
+            .addOnFailureListener(e -> call.reject("Failed to connect: " + e.getMessage(), e));
+    }
+
+    @PluginMethod
+    public void getRadioStatus(PluginCall call) {
+        boolean wifiOn = false;
+        boolean btOn = false;
+        boolean gpsOn = false;
+        try {
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            wifiOn = wm != null && wm.isWifiEnabled();
+        } catch (Exception ignored) {}
+        try {
+            BluetoothManager bm = (BluetoothManager) getContext().getSystemService(Context.BLUETOOTH_SERVICE);
+            BluetoothAdapter adapter = bm != null ? bm.getAdapter() : BluetoothAdapter.getDefaultAdapter();
+            btOn = adapter != null && adapter.isEnabled();
+        } catch (Exception ignored) {}
+        try {
+            android.location.LocationManager lm = (android.location.LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
+            gpsOn = lm != null && (lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)
+                || lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER));
+        } catch (Exception ignored) {}
+        JSObject res = new JSObject();
+        res.put("wifi", wifiOn);
+        res.put("bluetooth", btOn);
+        res.put("location", gpsOn);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openRadioSettings(PluginCall call) {
+        String which = call.getString("which", "wifi");
+        String action = android.provider.Settings.ACTION_WIFI_SETTINGS;
+        if ("bluetooth".equalsIgnoreCase(which)) action = android.provider.Settings.ACTION_BLUETOOTH_SETTINGS;
+        else if ("location".equalsIgnoreCase(which)) action = android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS;
+        try {
+            android.content.Intent i = new android.content.Intent(action);
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not open settings: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void updateHostMeta(PluginCall call) {
+        String name = call.getString("name", "Host");
+        String gameName = call.getString("gameName", "Crazy Games");
+        String roomCode = call.getString("roomCode", "");
+        String avatar = call.getString("avatarEmoji", "👑");
+        String url = call.getString("url", "");
+        try {
+            org.json.JSONObject j = new org.json.JSONObject();
+            j.put("app", "crazygames");
+            j.put("name", name);
+            j.put("gameName", gameName);
+            j.put("roomCode", roomCode);
+            j.put("avatarEmoji", avatar);
+            j.put("url", url);
+            j.put("mode", "wifi_lan");
+            hostMetaJson = j.toString();
+            startUdpBeaconIfNeeded();
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Meta update failed: " + e.getMessage());
+        }
+    }
+
+    private void startUdpBeaconIfNeeded() {
+        if (udpBeaconRunning) return;
+        udpBeaconRunning = true;
+        executor.execute(() -> {
+            try (java.net.DatagramSocket ds = new java.net.DatagramSocket()) {
+                ds.setBroadcast(true);
+                while (udpBeaconRunning && embeddedHttpServer != null) {
+                    String payload = hostMetaJson;
+                    if (payload != null) {
+                        byte[] buf = payload.getBytes(StandardCharsets.UTF_8);
+                        try {
+                            java.net.DatagramPacket p = new java.net.DatagramPacket(
+                                buf, buf.length,
+                                java.net.InetAddress.getByName("255.255.255.255"),
+                                8089
+                            );
+                            ds.send(p);
+                        } catch (Exception ignored) {}
+                    }
+                    Thread.sleep(1500);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                udpBeaconRunning = false;
+            }
+        });
+    }
+
+    @PluginMethod
+    public void startUdpDiscovery(PluginCall call) {
+        if (udpScanning) {
+            call.resolve();
+            return;
+        }
+        udpScanning = true;
+        executor.execute(() -> {
+            try {
+                udpListenSocket = new java.net.DatagramSocket(null);
+                udpListenSocket.setReuseAddress(true);
+                udpListenSocket.bind(new java.net.InetSocketAddress(8089));
+                udpListenSocket.setBroadcast(true);
+                byte[] buf = new byte[2048];
+                while (udpScanning) {
+                    java.net.DatagramPacket pkt = new java.net.DatagramPacket(buf, buf.length);
+                    udpListenSocket.receive(pkt);
+                    String str = new String(pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8);
+                    try {
+                        org.json.JSONObject j = new org.json.JSONObject(str);
+                        if ("crazygames".equals(j.optString("app"))) {
+                            JSObject ret = new JSObject();
+                            ret.put("id", j.optString("url", pkt.getAddress().getHostAddress()));
+                            ret.put("name", j.optString("name", "Host"));
+                            ret.put("gameName", j.optString("gameName", "Room"));
+                            ret.put("roomCode", j.optString("roomCode", ""));
+                            ret.put("avatarEmoji", j.optString("avatarEmoji", "👑"));
+                            ret.put("url", j.optString("url", "http://" + pkt.getAddress().getHostAddress() + ":8088"));
+                            ret.put("mode", "wifi_lan");
+                            notifyListeners("radar_peer", ret);
+                        }
+                    } catch (Exception ignored) {}
+                }
+            } catch (Exception ignored) {
+            } finally {
+                udpScanning = false;
+                if (udpListenSocket != null) {
+                    try { udpListenSocket.close(); } catch (Exception ignored) {}
+                    udpListenSocket = null;
+                }
+            }
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void stopUdpDiscovery(PluginCall call) {
+        udpScanning = false;
+        if (udpListenSocket != null) {
+            try { udpListenSocket.close(); } catch (Exception ignored) {}
+            udpListenSocket = null;
+        }
+        call.resolve();
+    }
 
     @PluginMethod
     public void startNearby(PluginCall call) {
@@ -422,6 +594,8 @@ public class LocalTransportPlugin extends Plugin {
 
     @PluginMethod
     public void stopEmbeddedHost(PluginCall call) {
+        udpBeaconRunning = false;
+        hostMetaJson = null;
         if (embeddedHttpServer != null) {
             embeddedHttpServer.stop();
         }
@@ -663,6 +837,11 @@ public class LocalTransportPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        udpBeaconRunning = false;
+        udpScanning = false;
+        if (udpListenSocket != null) {
+            try { udpListenSocket.close(); } catch (Exception ignored) {}
+        }
         if (embeddedHttpServer != null) {
             embeddedHttpServer.stop();
         }

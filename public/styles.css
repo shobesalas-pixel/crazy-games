@@ -2478,3 +2478,85 @@ html[data-card-back="gold_foil"] .c8-deck, html[data-card-back="gold_foil"] .mem
 .ludo-token {
   transition: left 0.24s cubic-bezier(0.22,1,0.36,1), top 0.24s cubic-bezier(0.22,1,0.36,1);
 }
+
+/* ==================== v1.3.0: SHAREit-Style Radar Scanner ==================== */
+.radar-chips {
+  display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin-bottom: 10px;
+}
+.radar-chip {
+  padding: 5px 10px; border-radius: 999px; font-size: 11.5px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--bg-soft); color: var(--text);
+}
+.radar-chip.on { border-color: rgba(16,185,129,0.55); background: rgba(16,185,129,0.16); color: #6ee7b7; }
+.radar-chip.off { border-color: rgba(239,68,68,0.6); background: rgba(239,68,68,0.18); color: #fca5a5; }
+
+.radar-stage {
+  position: relative;
+  width: 100%;
+  max-width: 340px;
+  aspect-ratio: 1 / 1;
+  margin: 8px auto;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255,255,255,0.03) 0%, rgba(11,18,32,0.92) 72%);
+  border: 2px solid var(--accent-border);
+  overflow: hidden;
+  box-shadow: 0 0 36px var(--accent-soft), inset 0 0 40px rgba(0,0,0,0.45);
+}
+.radar-ring {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 1px dashed var(--accent-border);
+  pointer-events: none;
+}
+.radar-ring.r1 { width: 34%; height: 34%; }
+.radar-ring.r2 { width: 66%; height: 66%; }
+.radar-ring.r3 { width: 96%; height: 96%; }
+
+.radar-sweep {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0deg 290deg, var(--accent-soft) 340deg, var(--accent-glow) 360deg);
+  opacity: 0.65;
+  pointer-events: none;
+}
+.radar-sweep.spinning {
+  animation: radarSpin 2.8s linear infinite;
+}
+@keyframes radarSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.radar-center {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  z-index: 4;
+}
+.radar-center-lbl {
+  font-size: 11px; font-weight: 800; color: var(--accent-bright);
+  text-shadow: 0 1px 4px #000;
+}
+
+.radar-peer {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+  background: rgba(15,23,42,0.88);
+  border: 2px solid var(--accent);
+  border-radius: 16px;
+  padding: 6px 10px;
+  color: #fff;
+  cursor: pointer;
+  z-index: 6;
+  box-shadow: 0 6px 18px var(--accent-glow);
+  transition: transform 0.14s ease;
+}
+.radar-peer:hover { transform: translate(-50%, -50%) scale(1.08); }
+.radar-peer-av { font-size: 24px; line-height: 1; }
+.radar-peer-name { font-size: 11px; font-weight: 900; max-width: 78px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.radar-peer-game { font-size: 9.5px; color: var(--accent-bright); }

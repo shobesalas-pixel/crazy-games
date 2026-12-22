@@ -84,6 +84,7 @@ import { createGauntlet, recordGauntletWinner } from './shared/gauntlet.js';
 import { getDailyPuzzle } from './shared/chess_puzzles.js';
 import { APP_VERSION, PERMANENT_APK_URL, RELEASES_PAGE_URL, checkForUpdates } from './shared/updater.js';
 import { renderRetroArcade, fetchRetroRoms } from './ui/render_retro_arcade.js';
+import { renderRadarView } from './ui/render_radar.js';
 
 const mainView = document.getElementById('mainView');
 const modalRoot = document.getElementById('modalRoot');
@@ -109,8 +110,12 @@ const state = {
   settingsOpen: false,
   settingsPage: 'menu', // 'menu' | 'account' | 'audio' | 'appearance' | 'gameplay' | 'language' | 'share' | 'about'
   tutGameId: null,
-  retroMode: null, // null | 'arcade' | 'tournament' | 'gauntlet' | 'puzzle'
+  retroMode: null, // null | 'arcade' | 'tournament' | 'gauntlet' | 'puzzle' | 'radar'
   retroScan: null,
+  radarPeers: [],
+  radarMode: 'wifi_lan',
+  radarRadioStatus: null,
+  radarListenerAttached: false,
   tournament: null,
   tournSetupGame: 'chess',
   tournSetupSize: 4,
@@ -396,6 +401,18 @@ function handleTransportEvent(msg) {
     }
     if (state.room?.tournament) {
       state.tournament = state.room.tournament;
+    }
+    // Broadcast live room metadata on Android Hotspot UDP Radar beacon!
+    if (state.room && state.transport?.mode === 'native_host' && state.transport.hostInfo?.lanUrls?.[0]?.url) {
+      const pHost = state.room.players?.[0];
+      const gName = getGame(state.room.gameId)?.name || 'Crazy Games';
+      window.Capacitor?.Plugins?.LocalTransport?.updateHostMeta?.({
+        name: pHost?.name || state.profile.name || 'Host',
+        gameName: gName,
+        roomCode: state.room.code || '',
+        avatarEmoji: pHost?.avatarEmoji || state.profile.avatarEmoji || '👑',
+        url: state.transport.hostInfo.lanUrls[0].url,
+      }).catch(() => {});
     }
     if (state.room?.lastEvent && state.room.phase === 'playing') {
       const evType = state.room.lastEvent.type;
@@ -1818,6 +1835,7 @@ function renderHome() {
         <button id="openRetroBtn" class="btn btn-primary" style="flex:1;">🕹 Retro Arcade</button>
         <button id="openTournBtn" class="btn btn-sky" style="flex:1;">🏆 Tournament</button>
         <button id="openGauntletBtn" class="btn btn-ghost" style="flex:1;">🔥 Gauntlet</button>
+        <button id="openRadarBtn" class="btn btn-sky" style="flex:1;">📡 Radar Scan</button>
         <button id="openPuzzleBtn" class="btn btn-ghost" style="flex:1;">🧩 Daily Puzzle</button>
       </div>
     </section>
@@ -1867,6 +1885,7 @@ function renderHome() {
         <button id="createBtn" class="btn btn-primary" style="flex:1;">
           ${activeMode.id === 'local_passplay' ? `📱 ${t('open_local_lobby')}` : `＋ ${t('create_room')}`}
         </button>
+        ${activeMode.id === 'wifi_lan' || activeMode.id === 'nearby' ? `<button type="button" id="secRadarBtn" class="btn btn-sky">📡 Radar</button>` : ''}
       </div>
       ${activeMode.id !== 'local_passplay' ? `
         <div class="form-row" style="margin-top:8px;">
@@ -1912,6 +1931,8 @@ function renderHome() {
     state.retroMode = 'gauntlet';
     render();
   });
+  mainView.querySelector('#openRadarBtn')?.addEventListener('click', () => openRadarScreen(state.selectedTransport === 'nearby' ? 'nearby' : 'wifi_lan'));
+  mainView.querySelector('#secRadarBtn')?.addEventListener('click', () => openRadarScreen(state.selectedTransport === 'nearby' ? 'nearby' : 'wifi_lan'));
   mainView.querySelector('#openPuzzleBtn')?.addEventListener('click', () => {
     playClick();
     state.puzzleSolved = false;
@@ -2713,8 +2734,120 @@ function renderPuzzleView() {
   });
 }
 
+/* ==================== SHAREit-STYLE RADAR SCANNER ==================== */
+async function stopRadarScanning() {
+  const native = window.Capacitor?.Plugins?.LocalTransport;
+  if (!native) return;
+  try { await native.stopUdpDiscovery?.(); } catch {}
+}
+
+async function startRadarScanning() {
+  const native = window.Capacitor?.Plugins?.LocalTransport;
+  state.radarPeers = [];
+  if (!native) return;
+
+  if (!state.radarListenerAttached && native.addListener) {
+    state.radarListenerAttached = true;
+    native.addListener('radar_peer', (peer) => {
+      if (!peer || !peer.id) return;
+      const idx = state.radarPeers.findIndex((p) => p.id === peer.id);
+      if (idx >= 0) state.radarPeers[idx] = { ...state.radarPeers[idx], ...peer };
+      else state.radarPeers.push(peer);
+      if (state.retroMode === 'radar') render();
+    });
+  }
+
+  try {
+    state.radarRadioStatus = await native.getRadioStatus?.();
+  } catch {}
+
+  if (state.radarMode === 'wifi_lan') {
+    try { await native.startUdpDiscovery?.(); } catch {}
+  } else {
+    try {
+      await native.startNearby?.({
+        serviceId: 'com.rdl.crazygames',
+        role: 'client',
+        nickname: state.profile.name || 'Player',
+      });
+    } catch (err) {
+      showToast(err.message || 'Turn ON Bluetooth, Wi-Fi & GPS for Nearby Radar!', 'error');
+    }
+  }
+  if (state.retroMode === 'radar') render();
+}
+
+function openRadarScreen(mode = 'wifi_lan') {
+  playClick();
+  state.radarMode = mode;
+  state.retroMode = 'radar';
+  state.radarPeers = [];
+  render();
+  startRadarScanning();
+}
+
 function render() {
   updateHeaderUi();
+  if (state.retroMode === 'radar') {
+    renderRadarView(mainView, {
+      profile: state.profile,
+      peers: state.radarPeers,
+      radioStatus: state.radarRadioStatus,
+      radarMode: state.radarMode,
+      scanning: true,
+      onModeChange: async (m) => {
+        await stopRadarScanning();
+        state.radarMode = m;
+        await startRadarScanning();
+        render();
+      },
+      onRescan: () => startRadarScanning(),
+      onOpenSettings: (which) => {
+        window.Capacitor?.Plugins?.LocalTransport?.openRadioSettings?.({ which }).catch(() => {});
+      },
+      onDemoScan: () => {
+        state.radarPeers = [
+          { id: 'demo1', name: 'bea', gameName: 'Snake & Ladder', avatarEmoji: '🦄', mode: 'demo' },
+          { id: 'demo2', name: 'Juan', gameName: 'Tong-its', avatarEmoji: '🔥', mode: 'demo' },
+          { id: 'demo3', name: 'Maria', gameName: 'Pinoy Bingo', avatarEmoji: '😎', mode: 'demo' },
+        ];
+        showToast('Demo peers appeared on Radar! Tap an avatar!', 'ok');
+        render();
+      },
+      onJoinPeer: async (peer) => {
+        if (peer.mode === 'demo') {
+          showToast(`Demo join: ${peer.name} (${peer.gameName}) — works live on Android APK!`, 'ok');
+          return;
+        }
+        await stopRadarScanning();
+        state.retroMode = null;
+        if (peer.mode === 'wifi_lan' && peer.url) {
+          state.selectedTransport = 'wifi_lan';
+          state.lanHostUrl = peer.url;
+          localStorage.setItem('cg_lan_host_url', peer.url);
+          state.joinCode = peer.roomCode || 'LAN1';
+          await handleJoinRoom();
+        } else if (peer.mode === 'nearby' && peer.id) {
+          const native = window.Capacitor?.Plugins?.LocalTransport;
+          try {
+            state.selectedTransport = 'nearby';
+            state.p2pRole = 'client';
+            await ensureTransport('nearby', { role: 'client', nickname: state.profile.name || 'Guest' });
+            await native?.connectNearbyEndpoint?.({ endpointId: peer.id, nickname: state.profile.name || 'Guest' });
+            showToast(`Connecting to ${peer.name}…`, 'ok');
+          } catch (err) {
+            showToast(err.message || 'Could not connect.', 'error');
+          }
+        }
+      },
+      onBack: async () => {
+        await stopRadarScanning();
+        state.retroMode = null;
+        render();
+      },
+    });
+    return;
+  }
   if (state.retroMode === 'tournament') {
     renderTournamentView();
     return;
