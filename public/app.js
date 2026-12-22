@@ -325,11 +325,12 @@ function updateHeaderUi() {
   }
 }
 
-function createTransport(modeId) {
+function createTransport(modeId, options = {}) {
   switch (modeId) {
     case 'wifi_lan': {
       const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
-      return new WifiLanTransport(isNative && state.lanHostUrl ? state.lanHostUrl : null);
+      const wantsHost = options?.role === 'host';
+      return new WifiLanTransport(isNative && !wantsHost && state.lanHostUrl ? state.lanHostUrl : null);
     }
     case 'local_passplay': return new LocalPassPlayTransport();
     case 'nearby': return new NearbyConnectionsTransport();
@@ -339,11 +340,17 @@ function createTransport(modeId) {
 }
 
 async function ensureTransport(modeId, options = {}) {
+  const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
+  const canReuseWifi = modeId !== 'wifi_lan'
+    || !isNative
+    || !options.role
+    || (options.role === 'host' && state.transport?.mode === 'native_host')
+    || (options.role === 'client' && state.transport?.mode !== 'native_host' && state.transport?.serverUrl && state.lanHostUrl && state.transport.serverUrl.includes(state.lanHostUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '')));
   if (
     state.transport &&
     state.transport.modeId === modeId &&
     state.transport.connected &&
-    (modeId !== 'wifi_lan' || !options.role || state.transport.mode !== 'native_host' || options.role === 'host')
+    canReuseWifi
   ) {
     return state.transport;
   }
@@ -351,7 +358,7 @@ async function ensureTransport(modeId, options = {}) {
     await state.transport.disconnect();
     state.transport = null;
   }
-  const t = createTransport(modeId);
+  const t = createTransport(modeId, options);
   t.onEvent(handleTransportEvent);
   await t.connect(options);
   if (t.hostInfo) {

@@ -55,11 +55,12 @@ export class WifiLanTransport extends BaseTransport {
     const isNative = typeof window !== 'undefined' && Boolean(window.Capacitor?.isNativePlatform?.());
     const nativePlugin = isNative ? window.Capacitor?.Plugins?.LocalTransport : null;
 
-    // 1. Inside Android APK with NO external server URL: Host the room right on THIS phone!
-    if (isNative && nativePlugin?.startEmbeddedHost && !this.serverUrl) {
+    // 1. Inside Android APK: ALWAYS boot this phone's embedded host when role === 'host' (or no URL)!
+    if (isNative && nativePlugin?.startEmbeddedHost && (role === 'host' || !this.serverUrl)) {
       if (role === 'client') {
         throw new Error('Enter the Host Phone URL first (e.g. 192.168.43.1:8088) shown in the Host Lobby!');
       }
+      this.serverUrl = null;
       await this._connectNativeHost(nativePlugin);
       this.mode = 'native_host';
       return;
@@ -184,7 +185,16 @@ export class WifiLanTransport extends BaseTransport {
 
   async _connectHttp() {
     const base = this._httpBase();
-    const res = await fetch(`${base}/api/lan/connect`, { method: 'POST' });
+    let res;
+    try {
+      res = await fetch(`${base}/api/lan/connect`, { method: 'POST' });
+    } catch {
+      throw new Error(
+        base
+          ? `Cannot reach Host at ${base}. Make sure both phones are on the same Wi-Fi / Hotspot and Host Room is open!`
+          : 'No LAN server running here. Tap Host Room inside APK to host on this phone, or use Nearby P2P!'
+      );
+    }
     const ct = res.headers.get('content-type') || '';
     if (!res.ok || !ct.includes('application/json')) {
       throw new Error(
