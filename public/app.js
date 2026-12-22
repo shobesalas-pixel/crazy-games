@@ -413,7 +413,9 @@ function handleTransportEvent(msg) {
     // Broadcast live room metadata on Android Hotspot UDP Radar beacon!
     if (state.room && state.transport?.mode === 'native_host' && state.transport.hostInfo?.lanUrls?.[0]?.url) {
       const pHost = state.room.players?.[0];
-      const gName = getGame(state.room.gameId)?.name || 'Crazy Games';
+      const gName = state.room.gameId === 'retro_ppsspp'
+        ? 'Retro / PPSSPP'
+        : getGame(state.room.gameId)?.name || 'Crazy Games';
       window.Capacitor?.Plugins?.LocalTransport?.updateHostMeta?.({
         name: pHost?.name || state.profile.name || 'Host',
         gameName: gName,

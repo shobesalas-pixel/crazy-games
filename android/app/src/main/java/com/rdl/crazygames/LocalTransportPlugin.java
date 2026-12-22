@@ -88,6 +88,7 @@ public class LocalTransportPlugin extends Plugin {
     private java.net.DatagramSocket udpListenSocket;
     private volatile String hostMetaJson = null;
     private volatile boolean udpBeaconRunning = false;
+    private android.net.wifi.WifiManager.MulticastLock multicastLock;
     private final ExecutorService executor = Executors.newCachedThreadPool();
 
     private ConnectionsClient getNearby() {
@@ -232,11 +233,179 @@ public class LocalTransportPlugin extends Plugin {
             j.put("url", url);
             j.put("mode", "wifi_lan");
             hostMetaJson = j.toString();
+            if (embeddedHttpServer != null) {
+                embeddedHttpServer.setHostMetaJson(hostMetaJson);
+            }
             startUdpBeaconIfNeeded();
             call.resolve();
         } catch (Exception e) {
             call.reject("Meta update failed: " + e.getMessage());
         }
+    }
+
+    private Set<String> getOwnLocalIps() {
+        Set<String> own = new HashSet<>();
+        for (String[] entry : EmbeddedHttpHostServer.collectLocalIpEntries()) {
+            own.add(entry[0]);
+        }
+        own.add("127.0.0.1");
+        return own;
+    }
+
+    private List<java.net.InetAddress> getBroadcastTargets() {
+        List<java.net.InetAddress> targets = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        try {
+            for (java.net.NetworkInterface nif : Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+                if (!nif.isUp() || nif.isLoopback()) continue;
+                String name = nif.getName() != null ? nif.getName().toLowerCase(java.util.Locale.US) : "";
+                if (name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("tun")
+                        || name.startsWith("tap") || name.startsWith("ppp") || name.startsWith("dummy")) {
+                    continue;
+                }
+                for (java.net.InterfaceAddress ia : nif.getInterfaceAddresses()) {
+                    java.net.InetAddress bcast = ia.getBroadcast();
+                    if (bcast instanceof java.net.Inet4Address) {
+                        String host = bcast.getHostAddress();
+                        if (host != null && seen.add(host)) {
+                            targets.add(bcast);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        try {
+            if (seen.add("255.255.255.255")) {
+                targets.add(java.net.InetAddress.getByName("255.255.255.255"));
+            }
+        } catch (Exception ignored) {}
+        return targets;
+    }
+
+    private void emitRadarPeerFromMeta(org.json.JSONObject j, String senderIp) {
+        if (!"crazygames".equals(j.optString("app"))) return;
+        String cleanSender = senderIp != null ? senderIp.trim() : "";
+        if (!cleanSender.isEmpty() && getOwnLocalIps().contains(cleanSender)) return;
+        String resolvedUrl = !cleanSender.isEmpty()
+            ? "http://" + cleanSender + ":8088"
+            : j.optString("url", "");
+        if (resolvedUrl.isEmpty()) return;
+        JSObject ret = new JSObject();
+        ret.put("id", resolvedUrl);
+        ret.put("name", j.optString("name", "Host"));
+        ret.put("gameName", j.optString("gameName", "Room"));
+        ret.put("roomCode", j.optString("roomCode", ""));
+        ret.put("avatarEmoji", j.optString("avatarEmoji", "👑"));
+        ret.put("url", resolvedUrl);
+        ret.put("mode", "wifi_lan");
+        notifyListeners("radar_peer", ret);
+    }
+
+    private void probeHttpTarget(String ip) {
+        if (!udpScanning || ip == null || ip.isEmpty() || getOwnLocalIps().contains(ip)) return;
+        java.net.HttpURLConnection conn = null;
+        try {
+            java.net.URL u = new java.net.URL("http://" + ip + ":8088/api/info");
+            conn = (java.net.HttpURLConnection) u.openConnection();
+            conn.setConnectTimeout(450);
+            conn.setReadTimeout(450);
+            conn.setRequestMethod("GET");
+            if (conn.getResponseCode() != 200) return;
+            java.io.InputStream is = conn.getInputStream();
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            int n;
+            while ((n = is.read(buf)) != -1) bos.write(buf, 0, n);
+            is.close();
+            org.json.JSONObject root = new org.json.JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+            org.json.JSONObject meta = root.optJSONObject("hostMeta");
+            if (meta != null) {
+                emitRadarPeerFromMeta(meta, ip);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private void startHttpProbeForRadar() {
+        executor.execute(() -> {
+            Set<String> own = getOwnLocalIps();
+            List<String> priority = new ArrayList<>();
+            List<String> prefixes = new ArrayList<>();
+            // 1. Always probe DHCP gateway first (instant Hotspot Host discovery!)
+            try {
+                android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getContext()
+                    .getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null && wm.getDhcpInfo() != null && wm.getDhcpInfo().gateway != 0) {
+                    int gw = wm.getDhcpInfo().gateway;
+                    String gwIp = (gw & 0xFF) + "." + ((gw >> 8) & 0xFF) + "."
+                        + ((gw >> 16) & 0xFF) + "." + ((gw >> 24) & 0xFF);
+                    if (!own.contains(gwIp)) priority.add(gwIp);
+                }
+            } catch (Exception ignored) {}
+
+            // 2. Collect /24 prefixes from local Wi-Fi / Hotspot IPs
+            for (String ip : own) {
+                if ("127.0.0.1".equals(ip)) continue;
+                int lastDot = ip.lastIndexOf('.');
+                if (lastDot > 0) {
+                    String pref = ip.substring(0, lastDot + 1);
+                    if (!prefixes.contains(pref)) prefixes.add(pref);
+                    String gwCandidate = pref + "1";
+                    if (!own.contains(gwCandidate) && !priority.contains(gwCandidate)) {
+                        priority.add(gwCandidate);
+                    }
+                }
+            }
+
+            // Probe priority hosts right away
+            for (String ip : priority) {
+                if (!udpScanning) return;
+                executor.execute(() -> probeHttpTarget(ip));
+            }
+
+            // 3. Fast batched /24 sweep (catches any client host even if UDP broadcast is blocked!)
+            for (String pref : prefixes) {
+                java.util.concurrent.ExecutorService probePool = Executors.newFixedThreadPool(16);
+                try {
+                    for (int i = 1; i <= 254 && udpScanning; i++) {
+                        final String candidate = pref + i;
+                        if (own.contains(candidate) || priority.contains(candidate)) continue;
+                        probePool.execute(() -> probeHttpTarget(candidate));
+                    }
+                    probePool.shutdown();
+                    probePool.awaitTermination(8, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (Exception ignored) {
+                } finally {
+                    probePool.shutdownNow();
+                }
+            }
+        });
+    }
+
+    private void acquireMulticastLock() {
+        try {
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getContext()
+                .getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null && multicastLock == null) {
+                multicastLock = wm.createMulticastLock("CrazyGamesRadar");
+                multicastLock.setReferenceCounted(false);
+            }
+            if (multicastLock != null && !multicastLock.isHeld()) {
+                multicastLock.acquire();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void releaseMulticastLock() {
+        try {
+            if (multicastLock != null && multicastLock.isHeld()) {
+                multicastLock.release();
+            }
+        } catch (Exception ignored) {}
     }
 
     private void startUdpBeaconIfNeeded() {
@@ -249,14 +418,12 @@ public class LocalTransportPlugin extends Plugin {
                     String payload = hostMetaJson;
                     if (payload != null) {
                         byte[] buf = payload.getBytes(StandardCharsets.UTF_8);
-                        try {
-                            java.net.DatagramPacket p = new java.net.DatagramPacket(
-                                buf, buf.length,
-                                java.net.InetAddress.getByName("255.255.255.255"),
-                                8089
-                            );
-                            ds.send(p);
-                        } catch (Exception ignored) {}
+                        for (java.net.InetAddress target : getBroadcastTargets()) {
+                            try {
+                                java.net.DatagramPacket p = new java.net.DatagramPacket(buf, buf.length, target, 8089);
+                                ds.send(p);
+                            } catch (Exception ignored) {}
+                        }
                     }
                     Thread.sleep(1500);
                 }
@@ -270,10 +437,13 @@ public class LocalTransportPlugin extends Plugin {
     @PluginMethod
     public void startUdpDiscovery(PluginCall call) {
         if (udpScanning) {
+            startHttpProbeForRadar();
             call.resolve();
             return;
         }
         udpScanning = true;
+        acquireMulticastLock();
+        startHttpProbeForRadar();
         executor.execute(() -> {
             try {
                 udpListenSocket = new java.net.DatagramSocket(null);
@@ -284,25 +454,17 @@ public class LocalTransportPlugin extends Plugin {
                 while (udpScanning) {
                     java.net.DatagramPacket pkt = new java.net.DatagramPacket(buf, buf.length);
                     udpListenSocket.receive(pkt);
+                    String senderIp = pkt.getAddress() != null ? pkt.getAddress().getHostAddress() : "";
                     String str = new String(pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8);
                     try {
                         org.json.JSONObject j = new org.json.JSONObject(str);
-                        if ("crazygames".equals(j.optString("app"))) {
-                            JSObject ret = new JSObject();
-                            ret.put("id", j.optString("url", pkt.getAddress().getHostAddress()));
-                            ret.put("name", j.optString("name", "Host"));
-                            ret.put("gameName", j.optString("gameName", "Room"));
-                            ret.put("roomCode", j.optString("roomCode", ""));
-                            ret.put("avatarEmoji", j.optString("avatarEmoji", "👑"));
-                            ret.put("url", j.optString("url", "http://" + pkt.getAddress().getHostAddress() + ":8088"));
-                            ret.put("mode", "wifi_lan");
-                            notifyListeners("radar_peer", ret);
-                        }
+                        emitRadarPeerFromMeta(j, senderIp);
                     } catch (Exception ignored) {}
                 }
             } catch (Exception ignored) {
             } finally {
                 udpScanning = false;
+                releaseMulticastLock();
                 if (udpListenSocket != null) {
                     try { udpListenSocket.close(); } catch (Exception ignored) {}
                     udpListenSocket = null;
@@ -315,6 +477,7 @@ public class LocalTransportPlugin extends Plugin {
     @PluginMethod
     public void stopUdpDiscovery(PluginCall call) {
         udpScanning = false;
+        releaseMulticastLock();
         if (udpListenSocket != null) {
             try { udpListenSocket.close(); } catch (Exception ignored) {}
             udpListenSocket = null;
@@ -942,6 +1105,7 @@ public class LocalTransportPlugin extends Plugin {
         udpBeaconRunning = false;
         hostMetaJson = null;
         if (embeddedHttpServer != null) {
+            embeddedHttpServer.setHostMetaJson(null);
             embeddedHttpServer.stop();
         }
         call.resolve();
@@ -1184,6 +1348,7 @@ public class LocalTransportPlugin extends Plugin {
     protected void handleOnDestroy() {
         udpBeaconRunning = false;
         udpScanning = false;
+        releaseMulticastLock();
         if (udpListenSocket != null) {
             try { udpListenSocket.close(); } catch (Exception ignored) {}
         }

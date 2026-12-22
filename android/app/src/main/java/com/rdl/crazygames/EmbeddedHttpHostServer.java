@@ -42,9 +42,14 @@ public class EmbeddedHttpHostServer {
     private final int port;
     private final PacketListener listener;
     private volatile boolean running = false;
+    private volatile String hostMetaJson = null;
     private ServerSocket serverSocket;
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private final Map<String, ConcurrentLinkedQueue<String>> queues = new ConcurrentHashMap<>();
+
+    public void setHostMetaJson(String json) {
+        this.hostMetaJson = json;
+    }
 
     public EmbeddedHttpHostServer(Context context, int port, PacketListener listener) {
         this.context = context;
@@ -216,7 +221,10 @@ public class EmbeddedHttpHostServer {
 
             // API Endpoints
             if ("/api/info".equals(path)) {
-                String json = "{\"lanUrls\":" + buildLanUrlsJson(port) + "}";
+                String meta = hostMetaJson;
+                String json = "{\"app\":\"crazygames\",\"lanUrls\":" + buildLanUrlsJson(port)
+                    + (meta != null && !meta.isEmpty() ? ",\"hostMeta\":" + meta : "")
+                    + "}";
                 sendJson(out, "200 OK", json);
                 return;
             }
