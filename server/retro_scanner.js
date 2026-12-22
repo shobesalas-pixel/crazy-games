@@ -59,6 +59,7 @@ export function ensureRetroDir(dir = getDesktopRetroDir()) {
           'Drop your legally owned / homebrew / public-domain ROM files here!',
           '',
           'Supported extensions (auto-detected):',
+          '  .iso/.cso/.pbp  -> PSP / Console Disc (launches in PPSSPP)',
           '  .nes            -> NES',
           '  .sfc / .smc     -> SNES',
           '  .gb / .gbc/.gba -> Game Boy / GBA',
@@ -66,7 +67,7 @@ export function ensureRetroDir(dir = getDesktopRetroDir()) {
           '  .sms / .gg      -> Master System / Game Gear',
           '  .zip            -> Arcade / Neo Geo (FBNeo)',
           '',
-          'On Android APK, place your files inside: Download/retro games',
+          'On Android APK, place your files inside: Downloads/retro games',
           '',
         ].join('\r\n'),
         'utf8'

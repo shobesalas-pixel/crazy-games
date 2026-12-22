@@ -485,11 +485,102 @@ public class LocalTransportPlugin extends Plugin {
         call.resolve(res);
     }
 
+    public static boolean ensureRetroGamesFolder(Context ctx) {
+        String guide = "Crazy Games — Retro Arcade Folder (Bring Your Own Legal ROMs)\n"
+            + "=============================================================\n"
+            + "Ilagay dito ang iyong legally owned / homebrew ROMs o PSP ISOs!\n\n"
+            + "Supported extensions (auto-detected):\n"
+            + "  .iso / .cso / .pbp -> PSP / Console Disc (launches in PPSSPP)\n"
+            + "  .nes               -> NES\n"
+            + "  .sfc / .smc        -> SNES\n"
+            + "  .gb / .gbc / .gba  -> Game Boy / GBA\n"
+            + "  .md / .gen         -> Sega Genesis\n"
+            + "  .sms / .gg         -> Master System / Game Gear\n"
+            + "  .zip               -> Arcade / Neo Geo (FBNeo)\n\n"
+            + "Folder location: Downloads/retro games\n";
+
+        java.io.File downloads = android.os.Environment.getExternalStoragePublicDirectory(
+            android.os.Environment.DIRECTORY_DOWNLOADS
+        );
+        java.io.File retroDir = new java.io.File(downloads, "retro games");
+        java.io.File readmeFile = new java.io.File(retroDir, "PUT_YOUR_ROMS_HERE.txt");
+        if (retroDir.exists() && readmeFile.exists()) {
+            return true;
+        }
+
+        // Android 10+ (API 29+): MediaStore creates Download/retro games cleanly with ZERO permissions!
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                android.content.ContentResolver resolver = ctx.getContentResolver();
+                android.net.Uri collection = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+                String relPath = android.os.Environment.DIRECTORY_DOWNLOADS + "/retro games/";
+                String selection = android.provider.MediaStore.MediaColumns.DISPLAY_NAME + "=? AND "
+                    + android.provider.MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?";
+                String[] selArgs = new String[] { "PUT_YOUR_ROMS_HERE.txt", android.os.Environment.DIRECTORY_DOWNLOADS + "/retro games%" };
+                try (android.database.Cursor cursor = resolver.query(
+                        collection,
+                        new String[] { android.provider.MediaStore.MediaColumns._ID },
+                        selection,
+                        selArgs,
+                        null
+                )) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        return true;
+                    }
+                }
+
+                android.content.ContentValues values = new android.content.ContentValues();
+                values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "PUT_YOUR_ROMS_HERE.txt");
+                values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+                values.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relPath);
+                values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
+
+                android.net.Uri itemUri = resolver.insert(collection, values);
+                if (itemUri != null) {
+                    try (OutputStream os = resolver.openOutputStream(itemUri)) {
+                        if (os != null) {
+                            os.write(guide.getBytes(StandardCharsets.UTF_8));
+                        }
+                    }
+                    values.clear();
+                    values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
+                    resolver.update(itemUri, values, null, null);
+                    return true;
+                }
+            } catch (Exception ignored) {
+                // Fall through to legacy File API fallback
+            }
+        }
+
+        // Legacy fallback (Android 9 and below, or when All Files Access is granted)
+        try {
+            if (!retroDir.exists()) retroDir.mkdirs();
+            if (retroDir.exists() && !readmeFile.exists()) {
+                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(readmeFile)) {
+                    fos.write(guide.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            return retroDir.exists();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    @PluginMethod
+    public void ensureRetroFolder(PluginCall call) {
+        boolean ready = ensureRetroGamesFolder(getContext());
+        JSObject res = new JSObject();
+        res.put("ok", ready);
+        res.put("androidDir", "Downloads/retro games");
+        call.resolve(res);
+    }
+
     @PluginMethod
     public void listRetroRoms(PluginCall call) {
         // Scans Android Download/retro games folder for user-provided legal ROMs & PSP ISOs
         boolean needsStorage = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
             && !android.os.Environment.isExternalStorageManager();
+        ensureRetroGamesFolder(getContext());
         java.io.File downloads = android.os.Environment.getExternalStoragePublicDirectory(
             android.os.Environment.DIRECTORY_DOWNLOADS
         );

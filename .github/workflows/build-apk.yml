@@ -102,9 +102,9 @@ jobs:
               --title "Crazy Games $TAG (Developer: R.D.L 👑)" \
               --notes "Official signed Android APK for **Crazy Games $TAG** (Developer: R.D.L 👑)
 
+          - **Auto-Created Retro Folder:** Automatically creates **`Downloads/retro games/PUT_YOUR_ROMS_HERE.txt`** on first app launch via Android MediaStore (zero permission popups on Android 10+!) and auto-creates **`Desktop\\retro games`** on PC startup.
           - **PPSSPP Dual IP Matchmaker:** Shows all active **Hotspot** and **Wi-Fi** IPs side-by-side with per-IP **Copy IP** buttons, **Refresh IPs**, and a 5-step Taglish setup guide (including **Change MAC address** tip!).
-          - **QR IP Switcher:** Toggle between Hotspot IP and Wi-Fi IP right inside the Wi-Fi QR card when both are active.
-          - **SHAREit-Style Radar Scanner**, **Streamlined Play Hub**, **Built-in Android Hotspot/Wi-Fi Host**, **Nearby P2P**, and **23 Playable Games** with smooth animations!
+          - **QR IP Switcher**, **SHAREit-Style Radar Scanner**, **Built-in Android Hotspot/Wi-Fi Host**, **Nearby P2P**, and **23 Playable Games** with smooth animations!
 
           **Permanent Download Link:**
           https://github.com/${{ github.repository }}/releases/latest/download/CrazyGames-release.apk" \

@@ -16,7 +16,7 @@ import { acceptWebSocket } from './ws.js';
 import { MSG, generateRoomCode, sanitizeName } from '../public/shared/protocol.js';
 import { getGame, getGameList } from '../public/shared/registry.js';
 import { PLAYER_COLORS } from '../public/shared/games/snake_ladder.js';
-import { scanRetroFolder, getDesktopRetroDir, detectConsole, findDesktopPPSSPP } from './retro_scanner.js';
+import { scanRetroFolder, ensureRetroDir, getDesktopRetroDir, detectConsole, findDesktopPPSSPP } from './retro_scanner.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -764,6 +764,7 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isMain) {
   const PORT = Number(process.env.PORT || 3000);
   const { server } = createHubServer();
+  ensureRetroDir();
   server.listen(PORT, () => {
     const ips = getLanAddresses();
     console.log('\n👑 Crazy Games LAN Host (Developer: R.D.L) is running!');
