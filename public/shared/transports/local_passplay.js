@@ -1,13 +1,13 @@
 /**
- * LIVE Transport: Offline Pass-and-Play (single device host-authoritative loopback).
- * Runs the EXACT same protocol & game engines locally so players can play on one phone
- * or test every game rule immediately without a second device.
+ * LIVE Transport: Offline Solo vs AI Bot (Easy / Normal / Hard) & Pass-and-Play.
+ * Runs the exact same host-authoritative protocol & game engines locally inside the device.
  */
 
 import { BaseTransport } from './base.js';
 import { MSG, generateRoomCode, sanitizeName } from '../protocol.js';
 import { getGame } from '../registry.js';
 import { PLAYER_COLORS } from '../games/snake_ladder.js';
+import { chooseBotAction, BOT_NAMES } from '../ai/bots.js';
 
 export class LocalPassPlayTransport extends BaseTransport {
   constructor() {
@@ -15,6 +15,7 @@ export class LocalPassPlayTransport extends BaseTransport {
     this.clientId = 'local-device';
     this.room = null;
     this.playerSeq = 1;
+    this._botTimer = null;
   }
 
   async connect() {
@@ -23,18 +24,32 @@ export class LocalPassPlayTransport extends BaseTransport {
     this.emit({ type: 'TRANSPORT_STATUS', status: 'connected', mode: 'local_passplay' });
   }
 
+  async disconnect() {
+    this._clearBotTimer();
+    this.connected = false;
+  }
+
+  _clearBotTimer() {
+    if (this._botTimer) {
+      clearTimeout(this._botTimer);
+      this._botTimer = null;
+    }
+  }
+
   async send(msg) {
-    // Handle asynchronously to mimic real transport delivery order
     queueMicrotask(() => this._handle(msg));
   }
 
   _handle(msg) {
     switch (msg.type) {
       case MSG.CREATE_ROOM: {
+        this._clearBotTimer();
         const gameId = getGame(msg.gameId)?.status === 'playable' ? msg.gameId : 'snake_ladder';
         const game = getGame(gameId);
         const hostName = sanitizeName(msg.playerName, 'Player 1');
-        const p2Name = 'Player 2';
+        const vsBot = Boolean(msg.vsBot);
+        const botLevel = msg.botLevel || 'normal';
+
         this.room = {
           code: generateRoomCode(),
           transport: 'local_passplay',
@@ -42,8 +57,37 @@ export class LocalPassPlayTransport extends BaseTransport {
           gameId,
           phase: 'lobby',
           players: [
-            { id: 'p1', ownerId: this.clientId, name: hostName, color: PLAYER_COLORS[0], ready: true, isHost: true },
-            { id: 'p2', ownerId: this.clientId, name: p2Name, color: PLAYER_COLORS[1], ready: true, isHost: false },
+            {
+              id: 'p1',
+              ownerId: this.clientId,
+              name: hostName,
+              color: PLAYER_COLORS[0],
+              ready: true,
+              isHost: true,
+              isBot: false,
+              botLevel: null,
+            },
+            vsBot
+              ? {
+                  id: 'bot_1',
+                  ownerId: 'ai',
+                  name: BOT_NAMES[0],
+                  color: PLAYER_COLORS[1],
+                  ready: true,
+                  isHost: false,
+                  isBot: true,
+                  botLevel,
+                }
+              : {
+                  id: 'p2',
+                  ownerId: this.clientId,
+                  name: 'Player 2',
+                  color: PLAYER_COLORS[1],
+                  ready: true,
+                  isHost: false,
+                  isBot: false,
+                  botLevel: null,
+                },
           ],
           maxPlayers: game.maxPlayers,
           gameState: null,
@@ -63,15 +107,32 @@ export class LocalPassPlayTransport extends BaseTransport {
         }
         this.playerSeq += 1;
         const idx = this.room.players.length;
+        const isBot = Boolean(msg.isBot);
+        const botLevel = isBot ? (msg.botLevel || 'normal') : null;
+        const usedBotNames = new Set(this.room.players.filter((p) => p.isBot).map((p) => p.name));
+        const freeBotName = BOT_NAMES.find((n) => !usedBotNames.has(n)) || `Bot ${this.playerSeq}`;
+
         this.room.players.push({
-          id: `p${this.playerSeq}`,
-          ownerId: this.clientId,
-          name: sanitizeName(msg.name, `Player ${idx + 1}`),
+          id: isBot ? `bot_${this.playerSeq}` : `p${this.playerSeq}`,
+          ownerId: isBot ? 'ai' : this.clientId,
+          name: isBot ? freeBotName : sanitizeName(msg.name, `Player ${idx + 1}`),
           color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
           ready: true,
           isHost: false,
+          isBot,
+          botLevel,
         });
         this._broadcastState();
+        break;
+      }
+
+      case 'LOCAL_SET_BOT_LEVEL': {
+        if (!this.room) return;
+        const p = this.room.players.find((pl) => pl.id === msg.playerId && pl.isBot);
+        if (p) {
+          p.botLevel = msg.botLevel || 'normal';
+          this._broadcastState();
+        }
         break;
       }
 
@@ -87,16 +148,9 @@ export class LocalPassPlayTransport extends BaseTransport {
         break;
       }
 
-      case 'LOCAL_RENAME_PLAYER': {
-        if (!this.room) return;
-        const p = this.room.players.find((pl) => pl.id === msg.playerId);
-        if (p) p.name = sanitizeName(msg.name, p.name);
-        this._broadcastState();
-        break;
-      }
-
       case MSG.SELECT_GAME: {
         if (!this.room) return;
+        this._clearBotTimer();
         const game = getGame(msg.gameId);
         if (!game || game.status !== 'playable') {
           this._error('That game is not playable yet.');
@@ -115,46 +169,62 @@ export class LocalPassPlayTransport extends BaseTransport {
 
       case MSG.START_GAME: {
         if (!this.room) return;
+        this._clearBotTimer();
         const game = getGame(this.room.gameId);
         if (!game || game.status !== 'playable') return;
         const players = this.room.players.slice(0, game.maxPlayers);
         this.room.gameState = game.engine.createInitialState(players);
+        this._attachBotFlags(this.room.gameState, players);
         this.room.phase = 'playing';
         this.room.lastEvent = { type: 'start', text: `${game.name} started!` };
         this._broadcastState();
+        this._maybeScheduleBotTurn();
         break;
       }
 
       case MSG.GAME_ACTION: {
         if (!this.room || this.room.phase !== 'playing' || !this.room.gameState) return;
+        const activeMeta = this._resolveActivePlayerMeta();
+        if (activeMeta?.isBot && !msg._fromBot) {
+          this._error('Wait for the AI Bot to finish its move.');
+          return;
+        }
         const game = getGame(this.room.gameId);
-        const actorId = this._resolveActivePlayerId(msg);
+        const actorId = msg.asPlayerId || activeMeta?.id;
         const res = game.engine.applyAction(this.room.gameState, actorId, msg.action);
         if (!res.ok) {
           this._error(res.error);
           return;
         }
         this.room.gameState = res.state;
+        this._attachBotFlags(this.room.gameState, this.room.players);
         this.room.lastEvent = res.event || null;
         this._broadcastState();
+        this._maybeScheduleBotTurn();
         break;
       }
 
       case MSG.REMATCH: {
         if (!this.room) return;
+        this._clearBotTimer();
         const game = getGame(this.room.gameId);
-        const opts = this.room.gameId === 'tictactoe' && this.room.gameState
-          ? { scores: this.room.gameState.scores, swapStarter: true }
-          : {};
-        this.room.gameState = game.engine.createInitialState(this.room.players.slice(0, game.maxPlayers), opts);
+        const opts =
+          this.room.gameId === 'tictactoe' && this.room.gameState
+            ? { scores: this.room.gameState.scores, swapStarter: true }
+            : {};
+        const players = this.room.players.slice(0, game.maxPlayers);
+        this.room.gameState = game.engine.createInitialState(players, opts);
+        this._attachBotFlags(this.room.gameState, players);
         this.room.phase = 'playing';
         this.room.lastEvent = { type: 'rematch', text: 'Rematch started!' };
         this._broadcastState();
+        this._maybeScheduleBotTurn();
         break;
       }
 
       case MSG.RETURN_LOBBY: {
         if (!this.room) return;
+        this._clearBotTimer();
         this.room.phase = 'lobby';
         this.room.gameState = null;
         this._broadcastState();
@@ -162,6 +232,7 @@ export class LocalPassPlayTransport extends BaseTransport {
       }
 
       case MSG.LEAVE_ROOM: {
+        this._clearBotTimer();
         this.room = null;
         this.emit({ type: MSG.ROOM_STATE, room: null });
         break;
@@ -172,19 +243,50 @@ export class LocalPassPlayTransport extends BaseTransport {
     }
   }
 
-  _resolveActivePlayerId(msg) {
-    if (msg.asPlayerId) return msg.asPlayerId;
-    const gs = this.room.gameState;
-    if (this.room.gameId === 'snake_ladder' || this.room.gameId === 'pusoy_dos') {
-      return gs.players[gs.currentTurnIndex]?.id;
+  _attachBotFlags(gs, roomPlayers) {
+    if (!gs?.players) return;
+    const map = new Map(roomPlayers.map((p) => [p.id, p]));
+    gs.players.forEach((p) => {
+      const m = map.get(p.id);
+      if (m) {
+        p.isBot = Boolean(m.isBot);
+        p.botLevel = m.botLevel || null;
+      }
+    });
+  }
+
+  _resolveActivePlayerMeta() {
+    const gs = this.room?.gameState;
+    if (!gs) return null;
+    let activeId = null;
+    if (this.room.gameId === 'snake_ladder' || this.room.gameId === 'pusoy_dos' || this.room.gameId === 'ludo') {
+      activeId = gs.players[gs.currentTurnIndex]?.id;
+    } else if (this.room.gameId === 'chess' || this.room.gameId === 'dama') {
+      activeId = gs.players.find((p) => p.color === gs.turn)?.id;
+    } else if (this.room.gameId === 'tictactoe') {
+      activeId = gs.players[gs.turnIndex]?.id;
     }
-    if (this.room.gameId === 'chess' || this.room.gameId === 'dama') {
-      return gs.players.find((p) => p.color === gs.turn)?.id;
-    }
-    if (this.room.gameId === 'tictactoe') {
-      return gs.players[gs.turnIndex]?.id;
-    }
-    return this.room.players[0]?.id;
+    return this.room.players.find((p) => p.id === activeId) || null;
+  }
+
+  _maybeScheduleBotTurn() {
+    this._clearBotTimer();
+    if (!this.room || this.room.phase !== 'playing' || !this.room.gameState) return;
+    if (this.room.gameState.status !== 'playing') return;
+
+    const active = this._resolveActivePlayerMeta();
+    if (!active || !active.isBot) return;
+
+    const delay = this.room.gameId === 'chess' || this.room.gameId === 'dama' ? 600 : 520;
+    this._botTimer = setTimeout(() => {
+      if (!this.room || this.room.phase !== 'playing' || this.room.gameState?.status !== 'playing') return;
+      const cur = this._resolveActivePlayerMeta();
+      if (!cur || !cur.isBot) return;
+      const action = chooseBotAction(this.room.gameId, this.room.gameState, cur.id, cur.botLevel || 'normal');
+      if (action) {
+        this._handle({ type: MSG.GAME_ACTION, action, asPlayerId: cur.id, _fromBot: true });
+      }
+    }, delay);
   }
 
   _broadcastState() {

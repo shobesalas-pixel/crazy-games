@@ -7,6 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Crazy Games — Local Multiplayer</title>
+  <link rel="icon" type="image/svg+xml" href="/icons/crazy-games-icon.svg" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -14,7 +15,7 @@
   <div id="app" class="app-shell">
     <header class="topbar">
       <div class="brand" id="brandHome" role="button" tabindex="0" title="Back to Crazy Games Hub">
-        <span class="brand-icon">👑</span>
+        <img src="/icons/crazy-games-icon.svg" alt="Crazy Games" class="brand-logo" />
         <div>
           <div class="brand-title">Crazy Games</div>
           <div class="brand-sub">Offline / Local Multiplayer</div>
@@ -36,7 +37,16 @@
       <div class="dev-credit" id="devCredit">Developer: R.D.L 👑</div>
     </div>
 
+    <nav class="nav-tabs" id="navTabs" role="tablist">
+      <button type="button" class="nav-tab active" data-tab="play" role="tab">🎮 Play Hub</button>
+      <button type="button" class="nav-tab" data-tab="profile" role="tab">
+        <span id="navAvatar"></span>
+        <span id="navProfileLabel">Profile</span>
+      </button>
+    </nav>
+
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <div id="modalRoot"></div>
 
     <main id="mainView" class="main-view"></main>
 

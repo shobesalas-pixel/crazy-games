@@ -88,7 +88,7 @@ const OVERLAY_SVG = buildOverlaySvg();
 export function renderSnakeLadder(container, ctx) {
   const { gameState, myId, isLocalMode, onAction } = ctx;
   const current = gameState.players[gameState.currentTurnIndex];
-  const canRoll = gameState.status === 'playing' && (isLocalMode || current?.id === myId);
+  const canRoll = gameState.status === 'playing' && !current?.isBot && (isLocalMode || current?.id === myId);
   const winner = gameState.winnerId ? gameState.players.find((p) => p.id === gameState.winnerId) : null;
 
   // Build cells 100 down to 1 visually
@@ -161,7 +161,7 @@ export function renderSnakeLadder(container, ctx) {
             ${gameState.lastRoll ? `Last roll: <strong>${gameState.lastRoll}</strong>` : 'Tap Roll to start'}
           </div>
           <button id="rollBtn" class="btn btn-primary" style="width:100%;" ${canRoll ? '' : 'disabled'}>
-            ${winner ? 'Match Finished' : canRoll ? `🎲 Roll Dice (${current.name})` : `Waiting for ${current.name}…`}
+            ${winner ? 'Match Finished' : current.isBot ? `🤖 ${current.name} thinking…` : canRoll ? `🎲 Roll Dice (${current.name})` : `Waiting for ${current.name}…`}
           </button>
         </div>
 

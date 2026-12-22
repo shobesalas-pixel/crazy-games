@@ -44,9 +44,11 @@ export function renderPusoyDos(container, ctx) {
   }
 
   const viewerId = isLocalMode ? active?.id : myId;
-  const isMyTurn = gameState.status === 'playing' && (isLocalMode || active?.id === myId);
-  const myHand = gameState.myHand || (gameState.hands ? gameState.hands[viewerId] : []) || [];
-  const needCurtain = isLocalMode && gameState.status === 'playing' && localRevealOwner !== viewerId;
+  const isMyTurn = gameState.status === 'playing' && !active?.isBot && (isLocalMode || active?.id === myId);
+  const myHand = !active?.isBot || !isLocalMode
+    ? (gameState.myHand || (gameState.hands ? gameState.hands[viewerId] : []) || [])
+    : [];
+  const needCurtain = isLocalMode && !active?.isBot && gameState.status === 'playing' && localRevealOwner !== viewerId;
 
   const selectedCards = myHand.filter((c) => selectedIds.has(c.id));
   const previewCombo = selectedCards.length > 0 ? evaluateCombo(selectedCards) : null;
@@ -113,6 +115,11 @@ export function renderPusoyDos(container, ctx) {
               </div>
             </div>
           `).join('') : ''}
+        </div>
+      ` : isLocalMode && active?.isBot ? `
+        <div class="privacy-curtain">
+          <div style="font-size:20px;font-weight:800;">🤖 ${active.name} is thinking…</div>
+          <div style="font-size:13px;color:var(--muted);margin-top:6px;">Playing at <strong>${(active.botLevel || 'normal').toUpperCase()}</strong> difficulty</div>
         </div>
       ` : needCurtain ? `
         <div class="privacy-curtain">

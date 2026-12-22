@@ -1,22 +1,19 @@
 /**
  * Crazy Games — All-in-one Game Registry with engine auto-detection metadata.
- *
- * Instead of bundling Kotlin Compose + Flutter + Unity + Godot all inside one binary
- * (which inflates app size and breaks builds), Crazy Games selects the right renderer
- * engine module per game automatically based on `engineType`.
  */
 
 import * as snakeLadder from './games/snake_ladder.js';
 import * as chess from './games/chess.js';
 import * as dama from './games/dama.js';
 import * as pusoyDos from './games/pusoy_dos.js';
+import * as ludo from './games/ludo.js';
 import * as tictactoe from './games/tictactoe.js';
 
 export const ENGINE_PROFILES = {
   '2d-board': {
     id: '2d-board',
     label: '2D Board Engine',
-    description: 'Lightweight Canvas/SVG board renderer (Snake & Ladder, Chess, Dama, Tic-Tac-Toe).',
+    description: 'Lightweight Canvas/SVG board renderer (Snake & Ladder, Chess, Dama, Ludo, Tic-Tac-Toe).',
     recommendedStack: 'Flutter Canvas / Web SVG+Canvas',
     available: true,
   },
@@ -49,6 +46,19 @@ export const GAMES = {
     description: 'Roll the dice, climb ladders, dodge snakes! Exact 100 bounce rule + bonus turn on 6.',
     status: 'playable',
     engine: snakeLadder,
+  },
+  ludo: {
+    id: 'ludo',
+    name: 'Ludo',
+    tagalogHint: 'Classic 4-Color Race',
+    icon: '🎲',
+    accent: '#f59e0b',
+    engineType: '2d-board',
+    minPlayers: 2,
+    maxPlayers: 4,
+    description: 'Race 4 tokens around the cross board! Roll 6 to launch, safe stars, capture & send home!',
+    status: 'playable',
+    engine: ludo,
   },
   chess: {
     id: 'chess',
@@ -106,7 +116,7 @@ export const GAMES = {
     id: 'dice_3d',
     name: '3D Dice Arena',
     tagalogHint: 'Optional 3D slot',
-    icon: '🎲',
+    icon: '🧊',
     accent: '#ec4899',
     engineType: '3d-scene',
     minPlayers: 2,

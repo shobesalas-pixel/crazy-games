@@ -28,7 +28,8 @@ export function renderChess(container, ctx) {
   const myPlayer = isLocalMode
     ? gameState.players.find((p) => p.color === gameState.turn)
     : gameState.players.find((p) => p.id === myId);
-  const canMove = gameState.status === 'playing' && (isLocalMode || myPlayer?.color === gameState.turn);
+  const activePlayer = gameState.players.find((p) => p.color === gameState.turn);
+  const canMove = gameState.status === 'playing' && !activePlayer?.isBot && (isLocalMode || myPlayer?.color === gameState.turn);
 
   // Auto-flip board so Black plays from the bottom in LAN mode
   const flipped = manualFlip !== null ? manualFlip : (!isLocalMode && myPlayer?.color === 'b');
@@ -39,7 +40,6 @@ export function renderChess(container, ctx) {
   const legalMap = new Map(legalMoves.map((m) => [m.to, m]));
 
   const kingPos = findKingSquare(gameState.board, gameState.turn);
-  const activePlayer = gameState.players.find((p) => p.color === gameState.turn);
   const winner = gameState.winnerId ? gameState.players.find((p) => p.id === gameState.winnerId) : null;
 
   let bannerClass = 'turn-banner';

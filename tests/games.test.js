@@ -6,7 +6,9 @@ import * as snl from '../public/shared/games/snake_ladder.js';
 import * as chess from '../public/shared/games/chess.js';
 import * as dama from '../public/shared/games/dama.js';
 import * as pusoy from '../public/shared/games/pusoy_dos.js';
+import * as ludo from '../public/shared/games/ludo.js';
 import * as ttt from '../public/shared/games/tictactoe.js';
+import { chooseBotAction } from '../public/shared/ai/bots.js';
 
 test('Registry auto-detects engine profiles for every game', () => {
   const all = getGameList();
@@ -14,9 +16,10 @@ test('Registry auto-detects engine profiles for every game', () => {
   const playable = getPlayableGames();
   assert.deepEqual(
     playable.map((g) => g.id).sort(),
-    ['chess', 'dama', 'pusoy_dos', 'snake_ladder', 'tictactoe']
+    ['chess', 'dama', 'ludo', 'pusoy_dos', 'snake_ladder', 'tictactoe']
   );
   assert.equal(detectEngineProfile('snake_ladder').id, '2d-board');
+  assert.equal(detectEngineProfile('ludo').id, '2d-board');
   assert.equal(detectEngineProfile('dama').id, '2d-board');
   assert.equal(detectEngineProfile('pusoy_dos').id, 'card-table');
   assert.equal(detectEngineProfile('pusoy_dos').available, true);
@@ -244,4 +247,74 @@ test('Pusoy Dos: card ranking (3♣ low -> 2♠ high), 5-card hands, pass reset 
   assert.equal(pusoy.canBeat(flush, straight), true);
   assert.equal(pusoy.canBeat(fullHouse, flush), true);
   assert.equal(pusoy.canBeat(straight, flush), false);
+});
+
+test('Ludo: roll 6 to enter, capture sends home, exact finish wins', () => {
+  let l = ludo.createInitialState([{ id: 'p1', name: 'Red' }, { id: 'p2', name: 'Green' }]);
+  // Roll 3 -> no legal moves from yard
+  let r = ludo.applyAction(l, 'p1', { type: 'ROLL_DICE', _testRoll: 3 });
+  assert.equal(r.ok, true);
+  assert.equal(r.state.currentTurnIndex, 1);
+
+  // p2 rolls 6 -> can move token 0 out
+  r = ludo.applyAction(r.state, 'p2', { type: 'ROLL_DICE', _testRoll: 6 });
+  assert.equal(r.state.phase, 'move');
+  r = ludo.applyAction(r.state, 'p2', { type: 'MOVE_TOKEN', tokenIndex: 0 });
+  assert.equal(r.state.players[1].tokens[0], 0);
+  assert.equal(r.state.currentTurnIndex, 1); // bonus roll on 6!
+
+  // Test capture on non-safe square
+  let cap = ludo.createInitialState([{ id: 'p1', name: 'Red' }, { id: 'p2', name: 'Green' }]);
+  cap.players[0].tokens[0] = 10; // abs 10
+  cap.players[1].tokens[0] = 0;  // abs 13 (non-safe? 13 is safe, so move to rel 1 -> abs 14)
+  cap.players[1].tokens[0] = 1;  // abs 14
+  cap = ludo.applyAction(cap, 'p1', { type: 'ROLL_DICE', _testRoll: 4 }).state;
+  cap = ludo.applyAction(cap, 'p1', { type: 'MOVE_TOKEN', tokenIndex: 0 }).state;
+  assert.equal(cap.players[1].tokens[0], -1); // captured back to yard!
+  assert.equal(cap.currentTurnIndex, 0); // bonus roll on capture!
+
+  // Test winning exact finish
+  let win = ludo.createInitialState([{ id: 'p1', name: 'Red' }, { id: 'p2', name: 'Green' }]);
+  win.players[0].tokens = [56, 56, 56, 54];
+  win = ludo.applyAction(win, 'p1', { type: 'ROLL_DICE', _testRoll: 2 }).state;
+  win = ludo.applyAction(win, 'p1', { type: 'MOVE_TOKEN', tokenIndex: 3 }).state;
+  assert.equal(win.status, 'finished');
+  assert.equal(win.winnerId, 'p1');
+});
+
+test('AI Bots (Easy / Normal / Hard) return valid legal actions across all 6 games', () => {
+  // Tic-Tac-Toe Hard blocks immediate win
+  let t = ttt.createInitialState([{ id: 'h', name: 'You' }, { id: 'b', name: 'Bot' }]);
+  t.board = ['X', 'X', null, null, 'O', null, null, null, null];
+  t.turnIndex = 1;
+  const blockAction = chooseBotAction('tictactoe', t, 'b', 'hard');
+  assert.deepEqual(blockAction, { type: 'PLACE', index: 2 });
+
+  // Chess Hard plays legal opening move
+  const c = chess.createInitialState([{ id: 'w', name: 'BotW' }, { id: 'b', name: 'BotB' }]);
+  const cm = chooseBotAction('chess', c, 'w', 'hard');
+  assert.equal(chess.applyAction(c, 'w', cm).ok, true);
+
+  // Dama Hard plays legal move
+  const d = dama.createInitialState([{ id: 'r', name: 'BotR' }, { id: 'b', name: 'BotB' }]);
+  const dm = chooseBotAction('dama', d, 'r', 'hard');
+  assert.equal(dama.applyAction(d, 'r', dm).ok, true);
+
+  // Pusoy Dos Hard plays valid opening containing lowest card
+  const p = pusoy.createInitialState([{ id: 'p1', name: 'Bot1' }, { id: 'p2', name: 'Bot2' }, { id: 'p3', name: 'Bot3' }, { id: 'p4', name: 'Bot4' }]);
+  const starter = p.players[p.currentTurnIndex].id;
+  const pm = chooseBotAction('pusoy_dos', p, starter, 'hard');
+  assert.equal(pusoy.applyAction(p, starter, pm).ok, true);
+
+  // Ludo Hard rolls and picks valid token
+  let l = ludo.createInitialState([{ id: 'p1', name: 'Bot1' }, { id: 'p2', name: 'Bot2' }]);
+  const rollAct = chooseBotAction('ludo', l, 'p1', 'hard');
+  assert.equal(rollAct.type, 'ROLL_DICE');
+  l = ludo.applyAction(l, 'p1', { type: 'ROLL_DICE', _testRoll: 6 }).state;
+  const moveAct = chooseBotAction('ludo', l, 'p1', 'hard');
+  assert.equal(ludo.applyAction(l, 'p1', moveAct).ok, true);
+
+  // Snake & Ladder bot rolls
+  const s = snl.createInitialState([{ id: 'p1', name: 'Bot1' }, { id: 'p2', name: 'Bot2' }]);
+  assert.deepEqual(chooseBotAction('snake_ladder', s, 'p1', 'normal'), { type: 'ROLL_DICE' });
 });

@@ -18,7 +18,8 @@ export function renderDama(container, ctx) {
   const myPlayer = isLocalMode
     ? gameState.players.find((p) => p.color === gameState.turn)
     : gameState.players.find((p) => p.id === myId);
-  const canMove = gameState.status === 'playing' && (isLocalMode || myPlayer?.color === gameState.turn);
+  const activePlayer = gameState.players.find((p) => p.color === gameState.turn);
+  const canMove = gameState.status === 'playing' && !activePlayer?.isBot && (isLocalMode || myPlayer?.color === gameState.turn);
   const flipped = manualFlip !== null ? manualFlip : (!isLocalMode && myPlayer?.color === 'b');
 
   // Auto-select chain piece if mid multi-jump
@@ -33,7 +34,6 @@ export function renderDama(container, ctx) {
   const selectedMoves = selectedSq ? getLegalMovesForSquare(gameState, selectedSq) : [];
   const destMap = new Map(selectedMoves.map((m) => [m.to, m]));
 
-  const activePlayer = gameState.players.find((p) => p.color === gameState.turn);
   const winner = gameState.winnerId ? gameState.players.find((p) => p.id === gameState.winnerId) : null;
 
   let bannerClass = 'turn-banner';

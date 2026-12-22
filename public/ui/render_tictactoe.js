@@ -6,7 +6,7 @@ export function renderTicTacToe(container, ctx) {
   const { gameState, myId, isLocalMode, onAction } = ctx;
   const active = gameState.players[gameState.turnIndex];
   const winner = gameState.winnerId ? gameState.players.find((p) => p.id === gameState.winnerId) : null;
-  const canPlay = gameState.status === 'playing' && (isLocalMode || active?.id === myId);
+  const canPlay = gameState.status === 'playing' && !active?.isBot && (isLocalMode || active?.id === myId);
   const winSet = new Set(gameState.winningLine || []);
 
   const bannerClass = winner ? 'turn-banner win' : 'turn-banner';

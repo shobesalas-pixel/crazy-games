@@ -1,20 +1,45 @@
 /**
- * BoardGame Hub — Main Client App Controller.
- * Connects the Hub, Room Lobby, Transport Picker (Wi-Fi/LAN, Pass & Play, Nearby, Bluetooth),
- * and auto-detected game renderers (Snake & Ladder, Chess, Tic-Tac-Toe).
+ * Crazy Games — Main Client App Controller (Developer: R.D.L 👑).
+ * Features:
+ * - First-launch Onboarding Setup (Name, Avatar Upload/Emoji, Background Preset/Upload, Theme)
+ * - Dedicated Profile Tab with persistent win/loss/streak stats
+ * - Accent Color Theme Picker (Gold, Emerald, Cyber, Crimson)
+ * - All 4 Connection Modes (Wi-Fi/LAN, Solo Bot / Pass & Play, Nearby P2P, Bluetooth RFCOMM)
+ * - All 6 Playable Games (Snake & Ladder, Ludo, Chess, Dama, Pusoy Dos, Tic-Tac-Toe)
+ * - AI Bots (Easy, Normal, Hard) across all 6 games!
  */
 
 import { MSG, TRANSPORT_MODES } from './shared/protocol.js';
 import { getGameList, getPlayableGames, getGame, detectEngineProfile } from './shared/registry.js';
+import { BOT_LEVELS } from './shared/ai/bots.js';
+import {
+  AVATAR_EMOJIS,
+  BG_PRESETS,
+  loadProfile,
+  saveProfile,
+  recordMatchResult,
+  applyBackground,
+  compressImageFile,
+  renderAvatarHtml,
+} from './shared/profile.js';
 import { WifiLanTransport } from './shared/transports/wifi_lan.js';
 import { LocalPassPlayTransport } from './shared/transports/local_passplay.js';
 import { NearbyConnectionsTransport } from './shared/transports/nearby_connections.js';
 import { BluetoothTransport } from './shared/transports/bluetooth.js';
 import { renderSnakeLadder } from './ui/render_snake_ladder.js';
+import { renderLudo } from './ui/render_ludo.js';
 import { renderChess, resetChessUi } from './ui/render_chess.js';
 import { renderDama, resetDamaUi } from './ui/render_dama.js';
 import { renderPusoyDos, resetPusoyUi } from './ui/render_pusoy_dos.js';
 import { renderTicTacToe } from './ui/render_tictactoe.js';
+
+const mainView = document.getElementById('mainView');
+const modalRoot = document.getElementById('modalRoot');
+const connBadge = document.getElementById('connBadge');
+const toastEl = document.getElementById('toast');
+const brandHome = document.getElementById('brandHome');
+const navAvatar = document.getElementById('navAvatar');
+const navProfileLabel = document.getElementById('navProfileLabel');
 
 const THEMES = ['gold', 'emerald', 'cyber', 'crimson'];
 const THEME_META = {
@@ -22,6 +47,22 @@ const THEME_META = {
   emerald: { label: 'Emerald', metaColor: '#10b981' },
   cyber: { label: 'Cyber', metaColor: '#06b6d4' },
   crimson: { label: 'Crimson', metaColor: '#ef4444' },
+};
+
+const state = {
+  profile: loadProfile(),
+  activeTab: 'play', // 'play' | 'profile'
+  selectedTransport: 'local_passplay',
+  selectedGameId: 'snake_ladder',
+  botLevel: 'normal',
+  p2pRole: 'host', // 'host' | 'client' for Nearby / Bluetooth
+  btAddress: '',
+  joinCode: new URLSearchParams(location.search).get('room') || '',
+  transport: null,
+  myId: null,
+  room: null,
+  lanInfo: null,
+  recordedMatchKey: null,
 };
 
 function applyTheme(themeId) {
@@ -41,23 +82,6 @@ function resetAllGameUi() {
   resetPusoyUi();
 }
 
-const mainView = document.getElementById('mainView');
-const connBadge = document.getElementById('connBadge');
-const toastEl = document.getElementById('toast');
-const brandHome = document.getElementById('brandHome');
-
-const state = {
-  playerName: localStorage.getItem('bgh_name') || '',
-  selectedTransport: 'wifi_lan',
-  selectedGameId: 'snake_ladder',
-  joinCode: new URLSearchParams(location.search).get('room') || '',
-  transport: null,
-  myId: null,
-  room: null,
-  lanInfo: null,
-  busy: false,
-};
-
 let toastTimer = null;
 function showToast(msg, kind = '') {
   toastEl.textContent = msg;
@@ -71,6 +95,14 @@ function setBadge(text, cls = 'badge-muted') {
   connBadge.className = `badge ${cls}`;
 }
 
+function updateNavUi() {
+  document.querySelectorAll('[data-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === state.activeTab);
+  });
+  navAvatar.innerHTML = renderAvatarHtml(state.profile, 22);
+  navProfileLabel.textContent = state.profile.name ? state.profile.name : 'Profile';
+}
+
 function createTransport(modeId) {
   switch (modeId) {
     case 'wifi_lan': return new WifiLanTransport();
@@ -81,7 +113,7 @@ function createTransport(modeId) {
   }
 }
 
-async function ensureTransport(modeId) {
+async function ensureTransport(modeId, options = {}) {
   if (state.transport && state.transport.modeId === modeId && state.transport.connected) {
     return state.transport;
   }
@@ -91,7 +123,7 @@ async function ensureTransport(modeId) {
   }
   const t = createTransport(modeId);
   t.onEvent(handleTransportEvent);
-  await t.connect();
+  await t.connect(options);
   state.transport = t;
   state.myId = t.clientId;
   const label = TRANSPORT_MODES.find((m) => m.id === modeId)?.shortName || modeId;
@@ -107,9 +139,6 @@ function handleTransportEvent(msg) {
   if (msg.type === 'TRANSPORT_STATUS') {
     if (msg.status === 'disconnected') {
       setBadge('Disconnected', 'badge-bridge');
-      if (state.room && state.selectedTransport === 'wifi_lan') {
-        showToast('Disconnected from Wi-Fi / LAN host.', 'error');
-      }
     }
     return;
   }
@@ -122,11 +151,19 @@ function handleTransportEvent(msg) {
     state.room = msg.room;
     if (state.room?.phase === 'playing' && prevPhase !== 'playing') {
       resetAllGameUi();
+      state.recordedMatchKey = null;
     }
-    if (state.room?.lastEvent?.text && msg.room?.phase === 'lobby') {
-      // Subtle feedback for joins/leaves
-      showToast(state.room.lastEvent.text, 'ok');
+    // Track player stats when a match finishes!
+    if (state.room?.phase === 'playing' && state.room.gameState?.status === 'finished') {
+      const key = `${state.room.code}:${state.room.gameId}:${state.room.gameState.winnerId || 'draw'}:${state.room.gameState.moveSeq || state.room.gameState.rollSeq || state.room.gameState.moveCount || 1}`;
+      if (state.recordedMatchKey !== key) {
+        state.recordedMatchKey = key;
+        const myGamePlayerId = state.room.transport === 'local_passplay' ? 'p1' : state.myId;
+        const won = state.room.gameState.winnerId === myGamePlayerId;
+        state.profile = recordMatchResult(state.profile, state.room.gameId, won);
+      }
     }
+    if (state.room) state.activeTab = 'play';
     render();
   }
 }
@@ -136,26 +173,16 @@ async function fetchLanInfo() {
     const res = await fetch('/api/info');
     if (res.ok) {
       state.lanInfo = await res.json();
-      if (!state.room) render();
+      if (!state.room && state.activeTab === 'play') render();
     }
-  } catch {
-    // Running offline without LAN host API
-  }
-}
-
-function saveName(name) {
-  state.playerName = name;
-  localStorage.setItem('bgh_name', name);
+  } catch {}
 }
 
 function copyText(text, label = 'Copied!') {
   if (navigator.clipboard?.writeText) {
     navigator.clipboard.writeText(text).then(() => showToast(label, 'ok')).catch(() => fallbackCopy(text, label));
-  } else {
-    fallbackCopy(text, label);
-  }
+  } else fallbackCopy(text, label);
 }
-
 function fallbackCopy(text, label) {
   const ta = document.createElement('textarea');
   ta.value = text;
@@ -165,46 +192,49 @@ function fallbackCopy(text, label) {
   ta.remove();
 }
 
-async function handleCreateRoom() {
-  const name = state.playerName.trim() || 'Player 1';
-  saveName(name);
+async function startRoom({ vsBot = false } = {}) {
+  const name = state.profile.name?.trim() || 'Player 1';
+  const mode = vsBot ? 'local_passplay' : state.selectedTransport;
   try {
-    state.busy = true;
-    const t = await ensureTransport(state.selectedTransport);
+    const t = await ensureTransport(mode, {
+      role: state.p2pRole,
+      nickname: name,
+      deviceAddress: state.btAddress,
+    });
     await t.send({
       type: MSG.CREATE_ROOM,
       playerName: name,
       gameId: state.selectedGameId,
+      vsBot,
+      botLevel: state.botLevel,
     });
   } catch (err) {
     showToast(err.message, 'error');
     setBadge('Idle', 'badge-muted');
-  } finally {
-    state.busy = false;
   }
 }
 
 async function handleJoinRoom() {
+  const name = state.profile.name?.trim() || 'Guest';
   const code = state.joinCode.trim().toUpperCase();
-  if (code.length < 3) {
+  if (state.selectedTransport === 'wifi_lan' && code.length < 3) {
     showToast('Enter the 4-letter Room Code first.', 'error');
     return;
   }
-  const name = state.playerName.trim() || 'Guest';
-  saveName(name);
   try {
-    state.busy = true;
-    const t = await ensureTransport(state.selectedTransport);
+    const t = await ensureTransport(state.selectedTransport, {
+      role: 'client',
+      nickname: name,
+      deviceAddress: state.btAddress,
+    });
     await t.send({
       type: MSG.JOIN_ROOM,
-      roomCode: code,
+      roomCode: code || 'P2P1',
       playerName: name,
     });
   } catch (err) {
     showToast(err.message, 'error');
     setBadge('Idle', 'badge-muted');
-  } finally {
-    state.busy = false;
   }
 }
 
@@ -217,16 +247,327 @@ async function handleLeaveRoom() {
   render();
 }
 
+/* ==================== ONBOARDING MODAL ==================== */
+function renderOnboardingModal() {
+  if (state.profile.onboarded) {
+    modalRoot.innerHTML = '';
+    return;
+  }
+
+  const p = state.profile;
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop">
+      <div class="modal-card">
+        <div style="text-align:center;">
+          <img src="/icons/crazy-games-icon.svg" alt="Crazy Games" style="width:64px;height:64px;border-radius:16px;box-shadow:0 0 22px var(--accent-glow);" />
+          <h2 style="margin:8px 0 2px;font-size:22px;">Welcome to Crazy Games 👑</h2>
+          <div class="dev-credit" style="margin-top:4px;">Developer: R.D.L 👑</div>
+          <p style="font-size:13px;color:var(--muted);margin:10px 0 0;">Set up your player profile first — you can edit this anytime in the Profile tab.</p>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:12px;">
+          ${renderAvatarHtml(p, 58)}
+          <div style="flex:1;display:flex;flex-direction:column;gap:6px;">
+            <input id="obName" class="input" maxlength="18" placeholder="Enter your nickname…" value="${escapeAttr(p.name)}" />
+            <label class="btn btn-sm btn-ghost upload-btn">
+              📷 Upload Avatar Photo
+              <input id="obAvatarFile" type="file" accept="image/*" />
+            </label>
+          </div>
+        </div>
+
+        <div>
+          <div class="section-title" style="margin-bottom:6px;">Or Pick Emoji Avatar</div>
+          <div class="emoji-grid">
+            ${AVATAR_EMOJIS.map((em) => `
+              <button type="button" class="emoji-btn ${!p.avatarDataUrl && p.avatarEmoji === em ? 'active' : ''}" data-ob-emoji="${em}">${em}</button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div>
+          <div class="section-title" style="margin-bottom:6px;">
+            <span>Background</span>
+            <label class="btn btn-sm btn-ghost upload-btn">
+              🖼 Upload BG
+              <input id="obBgFile" type="file" accept="image/*" />
+            </label>
+          </div>
+          <div class="bg-grid">
+            ${BG_PRESETS.map((bg) => `
+              <button type="button" class="bg-swatch ${!p.bgImageDataUrl && p.bgPreset === bg.id ? 'active' : ''}" data-ob-bg="${bg.id}" style="background:${bg.css};">${bg.label}</button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div>
+          <div class="section-title" style="margin-bottom:6px;">Accent Theme (Changes Glow!)</div>
+          <div class="bot-level-row">
+            ${THEMES.map((t) => `<button type="button" class="bot-pill ${document.documentElement.getAttribute('data-theme') === t ? 'active' : ''}" data-ob-theme="${t}">${THEME_META[t].label}</button>`).join('')}
+          </div>
+        </div>
+
+        <div class="form-row">
+          <button type="button" id="obSkip" class="btn btn-ghost">Skip</button>
+          <button type="button" id="obSave" class="btn btn-primary" style="flex:1;">Save &amp; Enter Crazy Games</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  modalRoot.querySelector('#obName')?.addEventListener('input', (e) => {
+    state.profile.name = e.target.value;
+  });
+
+  modalRoot.querySelector('#obAvatarFile')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      state.profile.avatarDataUrl = await compressImageFile(file, 200, 0.82);
+      renderOnboardingModal();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  modalRoot.querySelector('#obBgFile')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      state.profile.bgImageDataUrl = await compressImageFile(file, 960, 0.72);
+      applyBackground(state.profile);
+      renderOnboardingModal();
+      showToast('Background uploaded!', 'ok');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  modalRoot.querySelectorAll('[data-ob-emoji]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.profile.avatarDataUrl = '';
+      state.profile.avatarEmoji = btn.dataset.obEmoji;
+      renderOnboardingModal();
+    });
+  });
+
+  modalRoot.querySelectorAll('[data-ob-bg]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.profile.bgImageDataUrl = '';
+      state.profile.bgPreset = btn.dataset.obBg;
+      applyBackground(state.profile);
+      renderOnboardingModal();
+    });
+  });
+
+  modalRoot.querySelectorAll('[data-ob-theme]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyTheme(btn.dataset.obTheme);
+      renderOnboardingModal();
+    });
+  });
+
+  const finish = (useDefaultName) => {
+    if (useDefaultName && !state.profile.name.trim()) state.profile.name = 'Player 1';
+    state.profile.name = state.profile.name.trim() || 'Player 1';
+    state.profile.onboarded = true;
+    saveProfile(state.profile);
+    applyBackground(state.profile);
+    modalRoot.innerHTML = '';
+    updateNavUi();
+    render();
+    showToast(`Welcome, ${state.profile.name}!`, 'ok');
+  };
+
+  modalRoot.querySelector('#obSkip')?.addEventListener('click', () => finish(true));
+  modalRoot.querySelector('#obSave')?.addEventListener('click', () => finish(false));
+}
+
+/* ==================== PROFILE TAB ==================== */
+function renderProfileTab() {
+  const p = state.profile;
+  const st = p.stats;
+  const winRate = st.played > 0 ? Math.round((st.wins / st.played) * 100) : 0;
+
+  mainView.innerHTML = `
+    <section class="card">
+      <div class="profile-hero">
+        ${renderAvatarHtml(p, 72)}
+        <div style="flex:1;min-width:180px;">
+          <h2 style="margin:0 0 4px;">${escapeHtml(p.name || 'Player 1')}</h2>
+          <div style="font-size:12.5px;color:var(--muted);">Crazy Games Profile · Saved offline on device</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <label class="btn btn-sm btn-primary upload-btn">
+              📷 Upload Avatar
+              <input id="pfAvatarFile" type="file" accept="image/*" />
+            </label>
+            ${p.avatarDataUrl ? '<button id="pfClearAvatar" class="btn btn-sm btn-ghost">Remove Photo</button>' : ''}
+          </div>
+        </div>
+      </div>
+
+      <div class="form-row" style="margin-top:14px;">
+        <input id="pfName" class="input" maxlength="18" placeholder="Your nickname" value="${escapeAttr(p.name)}" />
+        <button id="pfSaveName" class="btn btn-primary">Save Name</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-title"><span>Player Stats</span></div>
+      <div class="stats-grid">
+        <div class="stat-card"><div class="stat-val">${st.played}</div><div class="stat-lbl">Played</div></div>
+        <div class="stat-card"><div class="stat-val">${st.wins}</div><div class="stat-lbl">Wins</div></div>
+        <div class="stat-card"><div class="stat-val">${winRate}%</div><div class="stat-lbl">Win Rate</div></div>
+        <div class="stat-card"><div class="stat-val">${st.bestStreak}</div><div class="stat-lbl">Best Streak</div></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-title"><span>Emoji Avatar</span></div>
+      <div class="emoji-grid">
+        ${AVATAR_EMOJIS.map((em) => `
+          <button type="button" class="emoji-btn ${!p.avatarDataUrl && p.avatarEmoji === em ? 'active' : ''}" data-pf-emoji="${em}">${em}</button>
+        `).join('')}
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-title">
+        <span>Custom Background</span>
+        <div style="display:flex;gap:6px;">
+          <label class="btn btn-sm btn-sky upload-btn">
+            🖼 Upload Image
+            <input id="pfBgFile" type="file" accept="image/*" />
+          </label>
+          ${p.bgImageDataUrl ? '<button id="pfClearBg" class="btn btn-sm btn-ghost">Clear</button>' : ''}
+        </div>
+      </div>
+      <div class="bg-grid">
+        ${BG_PRESETS.map((bg) => `
+          <button type="button" class="bg-swatch ${!p.bgImageDataUrl && p.bgPreset === bg.id ? 'active' : ''}" data-pf-bg="${bg.id}" style="background:${bg.css};">${bg.label}</button>
+        `).join('')}
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-title"><span>Accent Theme (Live Glow)</span></div>
+      <div class="bot-level-row">
+        ${THEMES.map((t) => `<button type="button" class="bot-pill ${document.documentElement.getAttribute('data-theme') === t ? 'active' : ''}" data-pf-theme="${t}">${THEME_META[t].label}</button>`).join('')}
+      </div>
+    </section>
+
+    <div class="form-row">
+      <button id="pfReopenOb" class="btn btn-ghost" style="flex:1;">Open Welcome Setup Again</button>
+      <button id="pfResetStats" class="btn btn-danger">Reset Stats</button>
+    </div>
+  `;
+
+  mainView.querySelector('#pfSaveName')?.addEventListener('click', () => {
+    const val = mainView.querySelector('#pfName').value.trim();
+    state.profile.name = val || 'Player 1';
+    saveProfile(state.profile);
+    updateNavUi();
+    showToast('Profile name saved!', 'ok');
+    renderProfileTab();
+  });
+
+  mainView.querySelector('#pfAvatarFile')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      state.profile.avatarDataUrl = await compressImageFile(file, 200, 0.82);
+      saveProfile(state.profile);
+      updateNavUi();
+      renderProfileTab();
+      showToast('Avatar updated!', 'ok');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  mainView.querySelector('#pfClearAvatar')?.addEventListener('click', () => {
+    state.profile.avatarDataUrl = '';
+    saveProfile(state.profile);
+    updateNavUi();
+    renderProfileTab();
+  });
+
+  mainView.querySelectorAll('[data-pf-emoji]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.profile.avatarDataUrl = '';
+      state.profile.avatarEmoji = btn.dataset.pfEmoji;
+      saveProfile(state.profile);
+      updateNavUi();
+      renderProfileTab();
+    });
+  });
+
+  mainView.querySelector('#pfBgFile')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      state.profile.bgImageDataUrl = await compressImageFile(file, 960, 0.72);
+      saveProfile(state.profile);
+      applyBackground(state.profile);
+      renderProfileTab();
+      showToast('Background photo saved!', 'ok');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  mainView.querySelector('#pfClearBg')?.addEventListener('click', () => {
+    state.profile.bgImageDataUrl = '';
+    saveProfile(state.profile);
+    applyBackground(state.profile);
+    renderProfileTab();
+  });
+
+  mainView.querySelectorAll('[data-pf-bg]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.profile.bgImageDataUrl = '';
+      state.profile.bgPreset = btn.dataset.pfBg;
+      saveProfile(state.profile);
+      applyBackground(state.profile);
+      renderProfileTab();
+    });
+  });
+
+  mainView.querySelectorAll('[data-pf-theme]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyTheme(btn.dataset.pfTheme);
+      renderProfileTab();
+      showToast(`Theme: ${THEME_META[btn.dataset.pfTheme].label}`, 'ok');
+    });
+  });
+
+  mainView.querySelector('#pfReopenOb')?.addEventListener('click', () => {
+    state.profile.onboarded = false;
+    renderOnboardingModal();
+  });
+
+  mainView.querySelector('#pfResetStats')?.addEventListener('click', () => {
+    if (confirm('Reset your match stats?')) {
+      state.profile.stats = { played: 0, wins: 0, streak: 0, bestStreak: 0, byGame: {} };
+      saveProfile(state.profile);
+      renderProfileTab();
+      showToast('Stats cleared.', 'ok');
+    }
+  });
+}
+
+/* ==================== PLAY HUB ==================== */
 function renderHome() {
   const games = getGameList();
   const activeMode = TRANSPORT_MODES.find((m) => m.id === state.selectedTransport);
   const lanUrl = state.lanInfo?.lanUrls?.[0]?.url || location.origin;
+  const isP2P = activeMode.id === 'nearby' || activeMode.id === 'bluetooth';
 
   mainView.innerHTML = `
     <section class="card hero">
-      <h1>Play Board Games Together — Offline &amp; Local</h1>
+      <h1>Crazy Games — Play Offline, Online LAN, or vs AI Bot!</h1>
       <p>
-        All-in-one Android · iOS · Web hub. Pick how phones connect, choose a game, and let the hub auto-detect the right game engine.
+        All-in-one Android · iOS · Web hub. Challenge friends via Wi-Fi, Nearby P2P, or Bluetooth — or beat <strong>Easy / Normal / Hard</strong> AI bots solo!
       </p>
       <div class="lan-banner">
         <div>
@@ -239,32 +580,8 @@ function renderHome() {
 
     <section class="card">
       <div class="section-title">
-        <span>1. Choose Connection Mode</span>
-        <span class="badge ${activeMode.status === 'live' ? 'badge-live' : 'badge-bridge'}">${activeMode.statusLabel}</span>
-      </div>
-      <div class="transport-grid">
-        ${TRANSPORT_MODES.map((m) => `
-          <button class="transport-card ${state.selectedTransport === m.id ? 'active' : ''} ${m.status !== 'live' ? 'locked' : ''}" data-mode="${m.id}">
-            <div class="transport-head">
-              <div class="transport-name"><span>${m.icon}</span><span>${m.name}</span></div>
-              <span class="badge ${m.status === 'live' ? 'badge-live' : 'badge-bridge'}">${m.status === 'live' ? 'Live' : 'Bridge'}</span>
-            </div>
-            <div class="transport-meta">
-              <div><strong>Best:</strong> ${m.bestFor}</div>
-              <div><strong>Range:</strong> ${m.range}</div>
-            </div>
-          </button>
-        `).join('')}
-      </div>
-      <div style="margin-top:10px;font-size:12.5px;color:var(--muted);line-height:1.45;">
-        ${activeMode.icon} <strong>${activeMode.name}:</strong> ${activeMode.description}
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="section-title">
-        <span>2. Pick a Game (Auto-Detects Engine)</span>
-        <span class="badge badge-sky">Modular Registry</span>
+        <span>1. Pick a Game (6 Playable!)</span>
+        <span class="badge badge-sky">Auto-Detects Engine</span>
       </div>
       <div class="games-grid">
         ${games.map((g) => {
@@ -293,16 +610,61 @@ function renderHome() {
     </section>
 
     <section class="card">
-      <div class="section-title"><span>3. Enter Lobby</span></div>
-      <div class="form-row">
-        <input id="nameInput" class="input" type="text" maxlength="18" placeholder="Your nickname (e.g. Juan)" value="${escapeAttr(state.playerName)}" />
-        <button id="createBtn" class="btn btn-primary">
-          ${activeMode.id === 'local_passplay' ? '▶ Start Pass & Play Lobby' : '＋ Create Room'}
+      <div class="section-title">
+        <span>2. Quick Play vs AI Bot (Offline Solo!)</span>
+        <span class="badge badge-live">All 6 Games</span>
+      </div>
+      <div class="bot-level-row" style="margin-bottom:10px;">
+        ${BOT_LEVELS.map((lvl) => `
+          <button type="button" class="bot-pill ${state.botLevel === lvl.id ? 'active' : ''}" data-bot-lvl="${lvl.id}">
+            ${lvl.icon} ${lvl.label}
+            <div style="font-size:10.5px;font-weight:400;color:var(--muted);">${lvl.desc}</div>
+          </button>
+        `).join('')}
+      </div>
+      <button id="playVsBotBtn" class="btn btn-primary" style="width:100%;">
+        🤖 Play ${getGame(state.selectedGameId)?.name} vs Bot (${state.botLevel.toUpperCase()})
+      </button>
+    </section>
+
+    <section class="card">
+      <div class="section-title">
+        <span>3. Multiplayer Connection Mode</span>
+        <span class="badge ${activeMode.status === 'live' ? 'badge-live' : 'badge-bridge'}">${activeMode.statusLabel}</span>
+      </div>
+      <div class="transport-grid">
+        ${TRANSPORT_MODES.map((m) => `
+          <button class="transport-card ${state.selectedTransport === m.id ? 'active' : ''} ${m.status !== 'live' ? 'locked' : ''}" data-mode="${m.id}">
+            <div class="transport-head">
+              <div class="transport-name"><span>${m.icon}</span><span>${m.name}</span></div>
+              <span class="badge ${m.status === 'live' ? 'badge-live' : 'badge-bridge'}">${m.status === 'live' ? 'Live' : 'APK'}</span>
+            </div>
+            <div class="transport-meta">
+              <div><strong>Best:</strong> ${m.bestFor}</div>
+              <div><strong>Range:</strong> ${m.range}</div>
+            </div>
+          </button>
+        `).join('')}
+      </div>
+
+      ${isP2P ? `
+        <div class="bot-level-row" style="margin-top:10px;">
+          <button type="button" class="bot-pill ${state.p2pRole === 'host' ? 'active' : ''}" data-p2p-role="host">👑 Host Room on This Phone</button>
+          <button type="button" class="bot-pill ${state.p2pRole === 'client' ? 'active' : ''}" data-p2p-role="client">📲 Join Nearby Host</button>
+        </div>
+        ${activeMode.id === 'bluetooth' && state.p2pRole === 'client' ? `
+          <input id="btAddrInput" class="input" style="width:100%;margin-top:8px;" placeholder="Host Bluetooth MAC (e.g. AA:BB:CC:DD:EE:FF)" value="${escapeAttr(state.btAddress)}" />
+        ` : ''}
+      ` : ''}
+
+      <div class="form-row" style="margin-top:12px;">
+        <button id="createBtn" class="btn btn-primary" style="flex:1;">
+          ${activeMode.id === 'local_passplay' ? '📱 Open Pass & Play Lobby' : '＋ Create Multiplayer Room'}
         </button>
       </div>
       ${activeMode.id !== 'local_passplay' ? `
-        <div class="form-row" style="margin-top:10px;">
-          <input id="codeInput" class="input input-code" type="text" maxlength="6" placeholder="CODE" value="${escapeAttr(state.joinCode)}" />
+        <div class="form-row" style="margin-top:8px;">
+          ${activeMode.id === 'wifi_lan' ? `<input id="codeInput" class="input input-code" type="text" maxlength="6" placeholder="CODE" value="${escapeAttr(state.joinCode)}" />` : ''}
           <button id="joinBtn" class="btn btn-sky" style="flex:1;">→ Join Existing Room</button>
         </div>
       ` : ''}
@@ -310,28 +672,27 @@ function renderHome() {
   `;
 
   mainView.querySelector('#copyLanBtn')?.addEventListener('click', () => copyText(lanUrl, 'LAN URL copied!'));
-  mainView.querySelector('#nameInput')?.addEventListener('input', (e) => saveName(e.target.value));
-  mainView.querySelector('#codeInput')?.addEventListener('input', (e) => {
-    state.joinCode = e.target.value.toUpperCase();
-  });
-  mainView.querySelector('#createBtn')?.addEventListener('click', handleCreateRoom);
+  mainView.querySelector('#playVsBotBtn')?.addEventListener('click', () => startRoom({ vsBot: true }));
+  mainView.querySelector('#createBtn')?.addEventListener('click', () => startRoom({ vsBot: false }));
   mainView.querySelector('#joinBtn')?.addEventListener('click', handleJoinRoom);
-
-  mainView.querySelectorAll('[data-mode]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.selectedTransport = el.dataset.mode;
-      render();
-    });
-  });
+  mainView.querySelector('#codeInput')?.addEventListener('input', (e) => { state.joinCode = e.target.value.toUpperCase(); });
+  mainView.querySelector('#btAddrInput')?.addEventListener('input', (e) => { state.btAddress = e.target.value; });
 
   mainView.querySelectorAll('[data-game]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.selectedGameId = el.dataset.game;
-      render();
-    });
+    el.addEventListener('click', () => { state.selectedGameId = el.dataset.game; render(); });
+  });
+  mainView.querySelectorAll('[data-bot-lvl]').forEach((el) => {
+    el.addEventListener('click', () => { state.botLevel = el.dataset.botLvl; render(); });
+  });
+  mainView.querySelectorAll('[data-mode]').forEach((el) => {
+    el.addEventListener('click', () => { state.selectedTransport = el.dataset.mode; render(); });
+  });
+  mainView.querySelectorAll('[data-p2p-role]').forEach((el) => {
+    el.addEventListener('click', () => { state.p2pRole = el.dataset.p2pRole; render(); });
   });
 }
 
+/* ==================== LOBBY ==================== */
 function renderLobby() {
   const room = state.room;
   const game = getGame(room.gameId);
@@ -348,7 +709,7 @@ function renderLobby() {
       <div class="lobby-header">
         <div>
           <div style="font-size:12px;color:var(--muted);margin-bottom:4px;">
-            ${isLocal ? '📱 Local Pass & Play' : '📶 Wi-Fi / LAN Room'} · <span class="badge badge-sky">⚙ ${eng.label}</span>
+            ${isLocal ? '🤖 Solo Bot / Pass & Play' : `📡 ${room.transport.toUpperCase()} Room`} · <span class="badge badge-sky">⚙ ${eng.label}</span>
           </div>
           <h2 style="margin:0;font-size:22px;">${game.icon} ${game.name} Lobby</h2>
         </div>
@@ -360,7 +721,7 @@ function renderLobby() {
         ` : ''}
       </div>
 
-      ${!isLocal ? `
+      ${!isLocal && room.transport === 'wifi_lan' ? `
         <div class="lan-banner">
           <div>
             <span style="color:var(--muted);font-size:12px;">Invite link for other phones:</span><br />
@@ -381,10 +742,14 @@ function renderLobby() {
           <div class="player-chip">
             <div class="player-info">
               <span class="color-dot" style="background:${p.color};"></span>
-              <span class="player-name">${escapeHtml(p.name)}${p.id === state.myId ? ' (You)' : ''}</span>
+              <span class="player-name">${escapeHtml(p.name)}${p.isBot ? ' 🤖' : p.id === state.myId ? ' (You)' : ''}</span>
             </div>
             <div style="display:flex;gap:5px;align-items:center;">
-              ${p.isHost ? '<span class="badge badge-bridge">Host</span>' : '<span class="badge badge-live">Ready</span>'}
+              ${p.isBot ? `
+                <select class="btn btn-sm btn-ghost" data-bot-select="${p.id}" style="padding:4px 6px;">
+                  ${BOT_LEVELS.map((l) => `<option value="${l.id}" ${p.botLevel === l.id ? 'selected' : ''}>${l.label}</option>`).join('')}
+                </select>
+              ` : p.isHost ? '<span class="badge badge-bridge">Host</span>' : '<span class="badge badge-live">Ready</span>'}
               ${isLocal && room.players.length > 2 ? `<button class="btn btn-sm btn-ghost" data-remove="${p.id}" title="Remove">✕</button>` : ''}
             </div>
           </div>
@@ -393,8 +758,9 @@ function renderLobby() {
 
       ${isLocal && room.players.length < game.maxPlayers ? `
         <div class="form-row" style="margin-top:12px;">
-          <input id="newLocalName" class="input" maxlength="18" placeholder="Add player name (e.g. Maria)" />
-          <button id="addLocalBtn" class="btn btn-sky">＋ Add Player</button>
+          <input id="newLocalName" class="input" maxlength="18" placeholder="Add human player name…" />
+          <button id="addLocalBtn" class="btn btn-sky">＋ Human</button>
+          <button id="addBotBtn" class="btn btn-primary">＋ AI Bot (${state.botLevel})</button>
         </div>
       ` : ''}
     </section>
@@ -403,7 +769,7 @@ function renderLobby() {
       <div class="section-title"><span>Switch Game</span></div>
       <div class="form-row">
         ${playableGames.map((g) => `
-          <button class="btn ${g.id === room.gameId ? 'btn-primary' : 'btn-ghost'}" data-switch="${g.id}" ${isHost ? '' : 'disabled'}>
+          <button class="btn btn-sm ${g.id === room.gameId ? 'btn-primary' : 'btn-ghost'}" data-switch="${g.id}" ${isHost ? '' : 'disabled'}>
             ${g.icon} ${g.name}
           </button>
         `).join('')}
@@ -424,28 +790,27 @@ function renderLobby() {
 
   mainView.querySelector('#copyInviteBtn')?.addEventListener('click', () => copyText(shareUrl, 'Invite link copied!'));
   mainView.querySelector('#leaveBtn')?.addEventListener('click', handleLeaveRoom);
-  mainView.querySelector('#startBtn')?.addEventListener('click', () => {
-    state.transport.send({ type: MSG.START_GAME });
-  });
-
+  mainView.querySelector('#startBtn')?.addEventListener('click', () => state.transport.send({ type: MSG.START_GAME }));
   mainView.querySelector('#addLocalBtn')?.addEventListener('click', () => {
-    const inp = mainView.querySelector('#newLocalName');
-    state.transport.send({ type: 'LOCAL_ADD_PLAYER', name: inp.value });
+    state.transport.send({ type: 'LOCAL_ADD_PLAYER', name: mainView.querySelector('#newLocalName').value, isBot: false });
   });
-
+  mainView.querySelector('#addBotBtn')?.addEventListener('click', () => {
+    state.transport.send({ type: 'LOCAL_ADD_PLAYER', isBot: true, botLevel: state.botLevel });
+  });
+  mainView.querySelectorAll('[data-bot-select]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      state.transport.send({ type: 'LOCAL_SET_BOT_LEVEL', playerId: sel.dataset.botSelect, botLevel: sel.value });
+    });
+  });
   mainView.querySelectorAll('[data-remove]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.transport.send({ type: 'LOCAL_REMOVE_PLAYER', playerId: btn.dataset.remove });
-    });
+    btn.addEventListener('click', () => state.transport.send({ type: 'LOCAL_REMOVE_PLAYER', playerId: btn.dataset.remove }));
   });
-
   mainView.querySelectorAll('[data-switch]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.transport.send({ type: MSG.SELECT_GAME, gameId: btn.dataset.switch });
-    });
+    btn.addEventListener('click', () => state.transport.send({ type: MSG.SELECT_GAME, gameId: btn.dataset.switch }));
   });
 }
 
+/* ==================== GAME VIEW ==================== */
 function renderGame() {
   const room = state.room;
   const game = getGame(room.gameId);
@@ -456,7 +821,7 @@ function renderGame() {
     <div class="card game-toolbar">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <strong style="font-size:16px;">${game.icon} ${game.name}</strong>
-        ${!isLocal ? `<span class="badge badge-muted">Room ${room.code}</span>` : '<span class="badge badge-live">Pass &amp; Play</span>'}
+        ${!isLocal ? `<span class="badge badge-muted">Room ${room.code}</span>` : '<span class="badge badge-live">Bot / Local</span>'}
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         ${isHost ? '<button id="rematchBtn" class="btn btn-sm btn-primary">↻ Rematch</button>' : ''}
@@ -469,6 +834,7 @@ function renderGame() {
 
   mainView.querySelector('#rematchBtn')?.addEventListener('click', () => {
     resetAllGameUi();
+    state.recordedMatchKey = null;
     state.transport.send({ type: MSG.REMATCH });
   });
   mainView.querySelector('#lobbyBtn')?.addEventListener('click', () => {
@@ -486,6 +852,7 @@ function renderGame() {
   };
 
   if (room.gameId === 'snake_ladder') renderSnakeLadder(mount, ctx);
+  else if (room.gameId === 'ludo') renderLudo(mount, ctx);
   else if (room.gameId === 'chess') renderChess(mount, ctx);
   else if (room.gameId === 'dama') renderDama(mount, ctx);
   else if (room.gameId === 'pusoy_dos') renderPusoyDos(mount, ctx);
@@ -493,29 +860,21 @@ function renderGame() {
 }
 
 function render() {
-  if (!state.room) {
-    renderHome();
-  } else if (state.room.phase === 'lobby') {
-    renderLobby();
-  } else {
-    renderGame();
+  updateNavUi();
+  if (state.activeTab === 'profile' && !state.room) {
+    renderProfileTab();
+    return;
   }
+  if (!state.room) renderHome();
+  else if (state.room.phase === 'lobby') renderLobby();
+  else renderGame();
 }
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-function escapeAttr(s) {
-  return escapeHtml(s);
-}
+function escapeAttr(s) { return escapeHtml(s); }
 
-brandHome.addEventListener('click', () => {
-  if (state.room && confirm('Leave the current room and return to Hub?')) {
-    handleLeaveRoom();
-  }
-});
-
-// Theme Picker wiring
 document.querySelectorAll('[data-theme-pick]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const pick = btn.dataset.themePick;
@@ -524,7 +883,29 @@ document.querySelectorAll('[data-theme-pick]').forEach((btn) => {
   });
 });
 
+document.querySelectorAll('[data-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (btn.dataset.tab === 'profile' && state.room) {
+      if (!confirm('Leave current game to open your Profile?')) return;
+      handleLeaveRoom();
+    }
+    state.activeTab = btn.dataset.tab;
+    render();
+  });
+});
+
+brandHome.addEventListener('click', () => {
+  if (state.room && confirm('Leave the current room and return to Hub?')) {
+    handleLeaveRoom();
+  } else if (!state.room) {
+    state.activeTab = 'play';
+    render();
+  }
+});
+
 // Boot
 applyTheme(localStorage.getItem('cg_theme') || 'gold');
+applyBackground(state.profile);
+renderOnboardingModal();
 render();
 fetchLanInfo();
